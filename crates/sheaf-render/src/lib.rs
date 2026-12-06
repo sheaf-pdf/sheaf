@@ -144,8 +144,10 @@ pub enum FormType {
 }
 
 /// Whether `err`, anywhere in its chain, is an engine that didn't open
-/// for want of a password: none was given, or the one given is wrong (the
-/// PDF family's [`BackendError::Locked`]).
+/// for want of a password (the PDF family's [`BackendError::Locked`]):
+/// the file needs one, and none was given or the one given is wrong. A
+/// file whose user password is empty needs none, so it opens whatever
+/// password is given.
 pub fn is_locked(err: &anyhow::Error) -> bool {
     err.chain()
         .any(|c| matches!(c.downcast_ref::<BackendError>(), Some(BackendError::Locked)))
@@ -404,7 +406,12 @@ pub mod pdfium {
         /// Open a file read from `segments` one after another (M10.5
         /// §10.1): a source's bytes and a section after them, read where
         /// they are, with no copy of the file. The engine holds them.
-        /// PDFium is asked with no password first, then with `password`.
+        ///
+        /// PDFium is asked with no password first, then with `password`,
+        /// the family's order. So a file that opens with none (it isn't
+        /// encrypted, or its user password is empty) is opened so,
+        /// whatever `password` is: its owner's, or a wrong one. And a file
+        /// that needs `password` is loaded twice, the first load failing.
         pub fn open_segments(segments: Vec<Arc<[u8]>>, password: Option<&str>) -> Result<Self> {
             let backend = backend()?;
             let source = Arc::new(Segments::new(segments));
