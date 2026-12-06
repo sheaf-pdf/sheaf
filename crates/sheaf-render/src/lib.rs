@@ -208,7 +208,7 @@ impl OpenError {
 pub mod pdfium {
     use super::*;
     use parking_lot::{FairMutex, FairMutexGuard};
-    use pdfium_render::prelude::*;
+    use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
     use std::ffi::OsString;
     use std::mem::ManuallyDrop;
     use std::path::Path;

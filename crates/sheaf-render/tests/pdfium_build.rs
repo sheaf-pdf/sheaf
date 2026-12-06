@@ -1,9 +1,10 @@
 //! One PDFium build: the build whose API pdfium-render binds (its
-//! `pdfium_*` feature, in the workspace's Cargo.toml), the build
+//! `pdfium_*` feature, which pdfs names, the PDF family's crate sheaf binds
+//! PDFium through, at the pin in Cargo.lock), the build
 //! `scripts/fetch-pdfium.sh` fetches by default, and the build of the
 //! library it fetched into `vendor/pdfium/<os>-<arch>/` (`BUILD=` in the
-//! `VERSION` it keeps there) are one number. A move of the build edits the
-//! feature and the script; this test names none.
+//! `VERSION` it keeps there) are one number. A move of the build is a move
+//! of the family's pin and an edit of the script; this test names none.
 //!
 //! The binding refuses a library that lacks a function of its API, so on
 //! every system CI runs this on, passing is also the proof that the
@@ -15,8 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pdfium_render::prelude::version::PdfiumApiVersion;
-use pdfium_render::prelude::*;
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::version::PdfiumApiVersion;
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -87,7 +88,8 @@ fn the_binding_the_script_and_the_fetched_library_are_one_build() {
         );
         panic!(
             "{} ({said}) doesn't bind ({e:?}): a library that doesn't bind isn't the build \
-             pdfium-render binds; scripts/fetch-pdfium.sh fetches chromium/{script}",
+             pdfium-render binds (the feature pdfs names); scripts/fetch-pdfium.sh fetches \
+             chromium/{script}",
             lib.display()
         )
     }));
@@ -95,15 +97,16 @@ fn the_binding_the_script_and_the_fetched_library_are_one_build() {
 
     assert_eq!(
         binding, script,
-        "pdfium-render binds chromium/{binding}'s API (Cargo.toml's feature), and \
-         scripts/fetch-pdfium.sh fetches chromium/{script}: move the two together"
+        "pdfium-render binds chromium/{binding}'s API (the feature pdfs names, at the PDF \
+         family's pin in Cargo.lock), and scripts/fetch-pdfium.sh fetches chromium/{script}: \
+         move the two together"
     );
     if let Some(fetched) = fetched {
         assert_eq!(
             fetched,
             binding,
             "{} is chromium/{fetched} by its VERSION, and pdfium-render binds \
-             chromium/{binding}: run scripts/fetch-pdfium.sh",
+             chromium/{binding} (the feature pdfs names): run scripts/fetch-pdfium.sh",
             dir.display()
         );
     }

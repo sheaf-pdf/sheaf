@@ -146,7 +146,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
-use pdfium_render::prelude::*;
 use sheaf_doc::content::fixture::{self, Fixture};
 use sheaf_doc::content::interp::{Error, GfxError, Glyph, Kind, Opts, Refused, encode, interpret};
 use sheaf_doc::content::{
@@ -155,6 +154,7 @@ use sheaf_doc::content::{
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::geom::{Affine, Rect};
 use sheaf_doc::materialize::ObjKey;
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 use sheaf_doc::pdf::{Dictionary, Object, ObjectId, Stream, StreamExt, dictionary};
 use sheaf_doc::serialize::append::{self, Base};
 use sheaf_doc::source::{Limits, PageFacts};

@@ -62,16 +62,6 @@ sheaf-cli = { path = "crates/sheaf-cli" }
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland", "x11"] }
 
-# PDF engines. NOTE: the `pdfium` crate (newinnovations) is GPL-3 — do not use it.
-# pdfium-render binds the API of one PDFium build, chromium/8125, named by
-# its feature, and refuses a library that lacks a function of it.
-# scripts/fetch-pdfium.sh fetches that build, and
-# crates/sheaf-render/tests/pdfium_build.rs holds the feature, the script
-# and the fetched library to one number. Pinned exactly: `pdfium_latest`,
-# which other crates may name, is a newer build in a later 0.9.x, and Cargo
-# gives every crate one pdfium-render with their features joined.
-# `thread_safe` makes the bindings Send + Sync.
-pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
 # One Flate backend across the workspace (D4, B26): zlib-rs.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
@@ -133,6 +123,22 @@ pdf-forms = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", de
 # the date a mark is made at): without its defaults, as the family's own
 # crates take it, but with `clock`, for that date.
 pdf-semantics = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["clock"] }
+# And pdfs, for its render backends' trait and its PDFium adapter (M18
+# slice 25), behind sheaf-doc's `render` feature: `pdfium`, which brings
+# pdf-raster's options and pixmaps, and pdf-images under them. Without its
+# defaults: they would turn `programs` on under sheaf's interpreter (as
+# pdf-annots' would) and pdf-color's `icc`. (Not the `pdfium` crate of
+# newinnovations, which is GPL-3.)
+# PDFium is one build, chromium/8125. pdfs binds it through pdfium-render,
+# pinned exactly (`=0.9.6`; `thread_safe`, so the bindings are Send +
+# Sync), with that build's API named by its `pdfium_8125` feature, and a
+# binding refuses a library that lacks a function of it: the build moves
+# with the family's pin. scripts/fetch-pdfium.sh fetches that build, and
+# crates/sheaf-render/tests/pdfium_build.rs holds the binding, the script
+# and the fetched library to one number. Cargo gives every crate one
+# pdfium-render with their features joined, so no crate of sheaf's names
+# it, nor another build's feature.
+pdfs = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["pdfium"] }
 
 # Zed's workspace patches for crates GPUI uses, mirrored from the
 # [patch.crates-io] of Zed's Cargo.toml at the snapshot's rev.

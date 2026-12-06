@@ -128,7 +128,7 @@ impl DocView {
             let pages = collections
                 .iter()
                 .map(|c| match lib::each_stamp(c) {
-                    Ok(pdfs) => pdfs
+                    Ok(files) => files
                         .into_iter()
                         .map(|pdf| {
                             Some(StampPage {

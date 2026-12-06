@@ -5,8 +5,9 @@
 //!    `sheaf_doc::pdf` (`crates/sheaf-doc/src/pdf/`). No `.rs` file outside
 //!    that door may name `pdf_tokenizer`, `pdf_objects`, `pdf_filters`,
 //!    `pdf_crypt`, `pdf_structure`, `pdf_content_streams`, `pdf_fonts`,
-//!    `pdf_gfx`, `pdf_annots` (M18 slice 24), `pdf_forms` (M10 slice 6) or
-//!    `pdf_semantics` (M18 slice 21) in a `use`, path or macro body.
+//!    `pdf_gfx`, `pdf_annots` (M18 slice 24), `pdf_forms` (M10 slice 6),
+//!    `pdf_semantics` (M18 slice 21), `pdfs`, `pdf_raster` or `pdf_images`
+//!    (M18 slice 25) in a `use`, path or macro body.
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,9 @@ const DOOR_ONLY: &[&str] = &[
     "pdf_annots",
     "pdf_forms",
     "pdf_semantics",
+    "pdfs",
+    "pdf_raster",
+    "pdf_images",
 ];
 
 #[test]
@@ -77,6 +81,9 @@ const ALL_BANNED: &[&str] = &[
     "pdf_annots",
     "pdf_forms",
     "pdf_semantics",
+    "pdfs",
+    "pdf_raster",
+    "pdf_images",
 ];
 
 #[test]

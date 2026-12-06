@@ -15,8 +15,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pdfium_render::prelude::Pdfium;
 use sheaf_doc::forms::fixture::Form;
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::Pdfium;
 use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 

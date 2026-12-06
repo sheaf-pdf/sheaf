@@ -19,11 +19,13 @@ cargo run -p sheaf-app           # the GPUI window
 
 **PDFium is one build,** chromium/8125 from
 [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries): the one
-whose API pdfium-render's feature binds (the workspace `Cargo.toml`), and
-a library that lacks any function of it doesn't bind. The fetch script
-checks each archive's sha256 before it unpacks it, keeps the build's
-`VERSION` beside the library, and puts each file in place by a rename, so
-a sheaf already running keeps the library it loaded. A pull that moves
+whose API pdfium-render's feature binds, which `pdfs` names (the PDF
+family's crate sheaf binds PDFium through, at the pin in `Cargo.lock`, so
+the build moves with the family's pin), and a library that lacks any
+function of it doesn't bind. The fetch script checks each archive's
+sha256 before it unpacks it, keeps the build's `VERSION` beside the
+library, and puts each file in place by a rename, so a sheaf already
+running keeps the library it loaded. A pull that moves
 the build needs the script again: until then sheaf-render refuses the
 library in `vendor/`, and its error names the file and the script.
 `just doctor` says which build each `vendor/pdfium/*/` holds, and

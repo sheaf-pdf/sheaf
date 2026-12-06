@@ -30,9 +30,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use pdfium_render::prelude::*;
 use sheaf_doc::content::{ContentFault, PageContent, ResCx, Tok, name, res_cx, tokens};
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 use sheaf_doc::pdf::{Dictionary, LazyPdf, Object, ObjectId};
 use sheaf_doc::source::{Limits, PageFacts};
 use sheaf_doc::store::{BlobKind, Store};
