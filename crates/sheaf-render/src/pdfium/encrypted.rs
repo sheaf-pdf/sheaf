@@ -51,11 +51,11 @@ fn shown(bytes: &[u8], password: Option<&str>) -> Shown {
         .map(|c| c.ch)
         .collect();
     let (annots, fields) = {
-        let _pdfium = lock();
-        let pages = engine.doc.pages();
+        let _pdfium = backend().unwrap().lock();
+        let pages = engine.document().pages();
         let annots = pages.get(0).unwrap().annotations().len();
         let fields = engine
-            .doc
+            .document()
             .form()
             .map(|form| form.field_values(pages).into_iter().collect())
             .unwrap_or_default();

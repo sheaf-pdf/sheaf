@@ -17,7 +17,6 @@ thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 futures.workspace = true
-parking_lot.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true

@@ -7274,7 +7274,6 @@ dependencies = [
  "image",
  "in-progress",
  "log",
- "parking_lot",
  "sheaf-doc",
  "sheaf-edit",
  "sheaf-image",

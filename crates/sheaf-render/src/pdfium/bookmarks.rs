@@ -31,15 +31,15 @@ pub(super) struct Bookmark {
 /// `engine`'s bookmark tree, flattened in pre-order, read under one
 /// hold of the lock.
 pub(super) fn bookmarks(engine: &PdfiumEngine) -> Vec<Bookmark> {
-    let _pdfium = lock();
-    let root = engine.doc.bookmarks().root();
+    let _pdfium = backend().unwrap().lock();
+    let root = engine.document().bookmarks().root();
     if root.is_some() {
         // A destination's page index walks the page tree for each page
         // PDFium hasn't loaded yet, so load every page's dictionary
         // first: 60 ms at 7,000 pages, where 2,000 bookmarks took 1.2 s
         // without.
-        for i in 0..engine.doc.pages().len() {
-            let _ = engine.doc.pages().page_size(i);
+        for i in 0..engine.document().pages().len() {
+            let _ = engine.document().pages().page_size(i);
         }
     }
     let mut out = Vec::new();

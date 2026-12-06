@@ -5,9 +5,15 @@
 //! whole page of more than 2^26 pixels. Those sizes are far past what the
 //! view asks, but an export at a high resolution or a zoomed-in tile asks
 //! them, and PDFium draws them: whatever stands in front of it must too.
+//! Past them, what the PDF family's adapter holds sheaf to (M18 slice 25):
+//! a tile that overhangs its page is white past the edge, with widgets
+//! and without, and a side past 65,535 pixels is refused by the family's
+//! limit, where PDFium drew it before.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
+use sheaf_doc::pdf::render::BackendError;
+use sheaf_doc::pdf::render::raster::{Error as RasterError, LimitKind};
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
@@ -206,4 +212,92 @@ fn a_whole_page_of_more_than_2_to_the_26_pixels_draws() {
         rotation: Rotation::R0,
     };
     draws_of_halves(job, (8_200, 8_200), &red_then_blue(4_100));
+}
+
+/// Every [`Draw`] the page view can ask for: with and without others'
+/// annotations, with and without the form's widgets.
+const EVERY_DRAW: [Draw; 4] = [
+    Draw::ALL,
+    Draw {
+        annots: true,
+        forms: false,
+    },
+    Draw {
+        annots: false,
+        forms: true,
+    },
+    Draw {
+        annots: false,
+        forms: false,
+    },
+];
+
+#[test]
+fn a_tile_past_the_pages_edge_is_white_there_with_widgets_and_without() {
+    // The [`halves`] page drawn 100 px square, and a 20 px tile at
+    // (90, 90): 10 px square of the page's corner, and 300 px past its
+    // right and bottom edges. Its corner is blue turned none or a quarter,
+    // red turned a half or three quarters (BGRA).
+    let (blue, red) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let engine = PdfiumEngine::open_bytes(halves().into(), None).unwrap();
+    for (rotation, corner) in [
+        (Rotation::R0, blue),
+        (Rotation::R90, blue),
+        (Rotation::R180, red),
+        (Rotation::R270, red),
+    ] {
+        let job = Job::Tile {
+            page_width: 100,
+            page_height: 100,
+            x: 90,
+            y: 90,
+            w: 20,
+            h: 20,
+            rotation,
+        };
+        let expected: Vec<u8> = (0..20)
+            .flat_map(|y| {
+                (0..20).flat_map(move |x| if x < 10 && y < 10 { corner } else { [255; 4] })
+            })
+            .collect();
+        for draw in EVERY_DRAW {
+            let tile = (engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw))
+                .unwrap_or_else(|e| panic!("{job:?} with {draw:?}: {e:#}"));
+            assert_eq!((tile.width, tile.height), (20, 20), "{job:?} with {draw:?}");
+            assert!(
+                tile.data == expected,
+                "{job:?} with {draw:?}: not the corner, then white"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tile_70000_pixels_wide_is_refused_by_the_familys_limit() {
+    // A side past 65,535: pdf-raster holds every engine's bitmap to that,
+    // whatever the limits it's given.
+    let job = Job::Tile {
+        page_width: 70_000,
+        page_height: 70_000,
+        x: 0,
+        y: 35_000,
+        w: 70_000,
+        h: 4,
+        rotation: Rotation::R0,
+    };
+    let engine = PdfiumEngine::open_bytes(halves().into(), None).unwrap();
+    for draw in EVERY_DRAW {
+        let Err(e) = engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw) else {
+            panic!("{job:?} with {draw:?} drew");
+        };
+        assert!(
+            matches!(
+                e.downcast_ref::<BackendError>(),
+                Some(BackendError::Raster(RasterError::Limit(
+                    LimitKind::Dimensions
+                )))
+            ),
+            "{job:?} with {draw:?}: {e:#}"
+        );
+    }
 }
