@@ -1763,7 +1763,7 @@ mod tests {
         use sheaf_edit::{Rotation, Turn};
         use sheaf_image::raster::PixelFormat;
         use sheaf_render::pdfium::PdfiumEngine;
-        use sheaf_render::{EnginePool, PageIndex, Renderer};
+        use sheaf_render::{EnginePool, PageIndex};
         let store = sheaf_doc::Store::new();
         let primary = sheaf_doc::store::blank(&store, 2);
         let policy = Box::new(sheaf_doc::FixedCount(10));

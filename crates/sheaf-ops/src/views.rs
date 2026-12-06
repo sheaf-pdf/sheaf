@@ -35,7 +35,7 @@ use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{OcrPage, PageSource};
 use sheaf_render::{
-    Budget, Draw, EnginePool, Fallback, Job, OpenError, Opener, PageIndex, Rendered, Req, Target,
+    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target,
 };
 
 use crate::text::Text;
@@ -200,8 +200,7 @@ impl Views {
                 let open = move || {
                     let refused = Src::upgrade(&told).is_some_and(|src| src.base_refused());
                     if over && refused && realizer.view(&st, page, &inputs)?.engine != engine {
-                        let why = "refused since the page's view".into();
-                        return Err(OpenError::Refused(why).into());
+                        return Err(sheaf_render::refused("refused since the page's view"));
                     }
                     let r = realizer.open(&st, engine, &inputs)?;
                     Ok((r.segments, r.password))

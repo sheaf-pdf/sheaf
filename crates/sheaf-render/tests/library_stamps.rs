@@ -16,9 +16,9 @@ use sheaf_doc::{Annot, AnnotId, AnnotKind, Box2, Document, FixedCount, Store};
 use sheaf_doc::{memory, stamp_lib};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
-use sheaf_render::{Job, Renderer};
 
 /// The box of the stamp's page, off the origin.
 const BOX: [i64; 4] = [50, 50, 250, 150];

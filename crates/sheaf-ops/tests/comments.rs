@@ -20,9 +20,9 @@ use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ops::NoProgress;
 use sheaf_ops::comments::{self, Column, CommentFilter, Layout};
 use sheaf_ops::session::SaveTo;
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sheaf-comments-{name}-{}", std::process::id()));

@@ -38,7 +38,7 @@ use sheaf_ops::NoProgress;
 use sheaf_ops::crop::{self, Trimmed};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, OpenError, PageIndex, Renderer};
+use sheaf_render::{Job, PageIndex, is_refused};
 
 /// A black square at user (300..400, 300..400).
 const SQUARE: &[u8] = b"0 0 0 rg 300 300 100 100 re f";
@@ -546,7 +546,7 @@ fn trim_white_works_on_a_source_pdfium_refuses() {
     let dir = scratch("trim-refused");
     let bytes = revision_cut_out(file_of(vec![(letter(), SQUARE)]));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let mut doc = open(&on_disk(&dir, "refused.pdf", bytes));
     let p = doc.state().order()[0];
     let snap = doc.snapshot();

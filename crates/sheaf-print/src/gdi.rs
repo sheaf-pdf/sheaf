@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::PixelFormat;
 use sheaf_render::PageIndex;
-use sheaf_render::{Job, Renderer, pdfium::PdfiumEngine};
+use sheaf_render::{Job, pdfium::PdfiumEngine};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODE_COLLATE, DEVMODE_DUPLEX, DEVMODEW,
     DIB_RGB_COLORS, DM_COLLATE, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,

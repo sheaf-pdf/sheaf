@@ -10,9 +10,9 @@ use sheaf_doc::forms::fixture::{Form, Rect};
 use sheaf_doc::pdf::{Object, Stream, dictionary, literal};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
-use sheaf_render::{Job, Renderer};
 
 fn row(i: usize) -> Rect {
     let top = 740.0 - 50.0 * i as f32;

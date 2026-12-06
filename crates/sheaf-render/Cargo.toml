@@ -13,7 +13,6 @@ sheaf-edit.workspace = true
 # and the pdfium-render it binds PDFium with (M18 slice 25).
 sheaf-doc = { workspace = true, features = ["render"] }
 anyhow.workspace = true
-thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 futures.workspace = true

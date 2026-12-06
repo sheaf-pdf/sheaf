@@ -11,7 +11,7 @@ use std::time::Instant;
 use anyhow::Result;
 use sheaf_image::raster::PixelFormat;
 use sheaf_render::PageIndex;
-use sheaf_render::{Renderer, pdfium::PdfiumEngine};
+use sheaf_render::pdfium::PdfiumEngine;
 
 fn main() -> Result<()> {
     env_logger::init();

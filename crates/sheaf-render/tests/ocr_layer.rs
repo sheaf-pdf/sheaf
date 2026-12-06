@@ -20,7 +20,6 @@ use sheaf_doc::tx::fixture::{self, ocr};
 use sheaf_doc::{Box2, Document, FixedCount, OcrWord, PageChars, Pt, Query, Store};
 use sheaf_edit::{Rotation, Turn};
 use sheaf_render::PageIndex;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 fn tempdir() -> PathBuf {

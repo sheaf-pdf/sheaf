@@ -154,7 +154,7 @@ fn reopen_in_pdfium(how: How) {
             let refused = PdfiumEngine::open_bytes(bytes.as_slice().into(), None)
                 .err()
                 .expect("opened without the password");
-            assert!(OpenError::is_password(&refused), "{name}: {refused:#}");
+            assert!(is_locked(&refused), "{name}: {refused:#}");
             // What the same edit of the unencrypted file shows: the
             // turn, the note, the field and the bookmark.
             let want = shown(&how.write(&plain_edit), None);

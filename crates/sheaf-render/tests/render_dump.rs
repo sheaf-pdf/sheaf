@@ -10,7 +10,9 @@
 //!
 //! - **A file's line:** how PDFium opened it (`ok`, `password`,
 //!   `refused:<why>`, `error:<why>`, or `unread:<why>` where the file
-//!   couldn't be read), its page count, and its form's type.
+//!   couldn't be read), its page count, and its form's type. A refusal's
+//!   `<why>` is PDFium's own name for why its load failed (`FormatError`
+//!   and the rest, [`named`]), as the dump has always written it.
 //! - **A page's line:** its size; its characters, their count and one
 //!   checksum of each one's code point, box and angle, in order; its
 //!   text, its length and checksum; and `px=`, the page [`WIDTH`] pixels
@@ -100,11 +102,13 @@ use std::time::Instant;
 
 use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::forms::fixture::Form;
+use sheaf_doc::pdf::render::BackendError;
+use sheaf_doc::pdf::render::pdfium::{Error as PdfiumError, LoadFailure};
 use sheaf_doc::pdf::{Object, Stream, dictionary, literal};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, FormType, Job, OpenError, PageIndex, Renderer};
+use sheaf_render::{Draw, FormType, Job, PageIndex};
 
 /// How wide each page is drawn, in pixels: a pixel a point on a Letter
 /// page.
@@ -236,6 +240,38 @@ fn why(e: &anyhow::Error) -> String {
     one_line(format!("{e:#}"))
 }
 
+/// How a file's line says the engine didn't open, from why: `password`
+/// for the PDF family's [`BackendError::Locked`]; `refused:<why>` for its
+/// [`BackendError::Refused`], `<why>` PDFium's own name for why its load
+/// failed ([`named`]), or the refusal's own words where PDFium named none;
+/// and `error:<why>` for any other failure.
+fn unopened(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<BackendError>() {
+        Some(BackendError::Locked) => "password".to_string(),
+        Some(BackendError::Refused { error, .. }) => match error.downcast_ref::<PdfiumError>() {
+            Some(PdfiumError::DocumentLoad { reason, .. }) => format!("refused:{}", named(*reason)),
+            _ => format!("refused:{}", one_line(error)),
+        },
+        _ => format!("error:{}", why(e)),
+    }
+}
+
+/// PDFium's own name for why a load failed, as pdfium-render's
+/// `PdfiumInternalError` gave it: what the dump's refusals have always
+/// said, so two runs' files compare across the family's adapter.
+fn named(failure: LoadFailure) -> String {
+    let name = match failure {
+        LoadFailure::File => "FileError",
+        LoadFailure::Format => "FormatError",
+        LoadFailure::Password => "PasswordError",
+        LoadFailure::Security => "SecurityError",
+        LoadFailure::Page => "PageError",
+        LoadFailure::Unknown => "Unknown",
+        other => return format!("{other:?}"),
+    };
+    name.to_string()
+}
+
 /// The dump's word for a form's type. The dump names what it writes
 /// itself, never by a type's `Debug`.
 fn form_word(form: FormType) -> &'static str {
@@ -349,11 +385,7 @@ fn dump_file(path: &str, bytes: Arc<[u8]>, form: bool, mut keep: Option<&mut Kee
     let engine = match PdfiumEngine::open_bytes(bytes, None) {
         Ok(engine) => engine,
         Err(e) => {
-            let how = match e.downcast_ref::<OpenError>() {
-                Some(OpenError::Password) => "password".to_string(),
-                Some(OpenError::Refused(why)) => format!("refused:{}", one_line(why)),
-                None => format!("error:{}", why(&e)),
-            };
+            let how = unopened(&e);
             return vec![format!("{path}\t-\tfile\t{how}\tpages=-\tform=-")];
         }
     };

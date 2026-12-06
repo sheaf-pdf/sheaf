@@ -36,8 +36,8 @@ use sheaf_render::pool::{
     SCREEN_ENGINES,
 };
 use sheaf_render::{
-    Budget, Draw, EnginePool, Fallback, Job, OpenError, Opener, PageIndex, Rendered, Renderer, Req,
-    Target, Walked,
+    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target, Walked,
+    is_locked, is_refused,
 };
 
 /// Set in a process that runs one test alone.
@@ -585,7 +585,7 @@ fn an_engine_that_fails_to_open_is_tried_once() {
     let locked: Arc<[u8]> = locked.into();
     for _ in 0..2 {
         let err = render(1, &locked).expect("no password");
-        assert!(OpenError::is_password(&err), "{err:#}");
+        assert!(is_locked(&err), "{err:#}");
     }
     assert_eq!(pool.probe(1).opens(), 1);
     pool.probe(0).gone.store(true, Ordering::SeqCst);
@@ -628,9 +628,9 @@ fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback() {
     let want = pool.draw(pool.target(1, &bytes, true, Budget::Screen), 2, 40);
     assert_eq!(drawn.raster.data, want.raster.data);
     let failed = block_on(pool.pool.render(first(target(0, &junk)))).unwrap();
-    assert!(OpenError::is_refused(&failed.err().expect("no fallback")));
+    assert!(is_refused(&failed.err().expect("no fallback")));
     let asked = block_on(pool.pool.form_type(target(0, &junk))).unwrap();
-    assert!(OpenError::is_refused(&asked.unwrap_err()));
+    assert!(is_refused(&asked.unwrap_err()));
     assert_eq!((told.load(Ordering::SeqCst), pool.probe(0).opens()), (3, 1));
     let plain = form();
     let [(_, state), ..] = rc4_aes_128_and_aes_256(&plain);
@@ -640,7 +640,7 @@ fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback() {
         .unwrap()
         .err();
     let err = err.expect("no fallback for a password");
-    assert!(OpenError::is_password(&err), "{err:#}");
+    assert!(is_locked(&err), "{err:#}");
     assert_eq!(told.load(Ordering::SeqCst), 3);
 }
 
@@ -668,7 +668,7 @@ fn a_refused_query_reads_from_its_fallback() {
     assert_eq!(read, (PageIndex(2), "page 2".to_string()));
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     let failed = ask(refused(), None).unwrap().expect_err("no fallback");
-    assert!(OpenError::is_refused(&failed), "{failed:#}");
+    assert!(is_refused(&failed), "{failed:#}");
     let panics: Fallback<u32> = Box::new(|| panic!("a malformed fallback"));
     let failed = ask(refused(), Some(panics))
         .unwrap()
@@ -684,7 +684,7 @@ fn a_refused_query_reads_from_its_fallback() {
     let locked = pool.target(1, &locked.into(), true, Budget::Screen);
     let failed = ask(locked, Some(instead(&runs))).unwrap();
     let failed = failed.expect_err("no fallback for a password");
-    assert!(OpenError::is_password(&failed), "{failed:#}");
+    assert!(is_locked(&failed), "{failed:#}");
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     let read = ask(pool.target(2, &pdf(1), true, Budget::Screen), None);
     assert_eq!(read.unwrap().unwrap(), (PageIndex(0), "page 0".to_string()));
@@ -825,7 +825,7 @@ fn two_segments_open_encrypted_bases() {
             }
             let segments: Vec<Arc<[u8]>> = vec![bytes[..n / 2].into(), bytes[n / 2..].into()];
             let err = PdfiumEngine::open_segments(segments, None).err().unwrap();
-            assert!(OpenError::is_password(&err), "{name}: {err:#}");
+            assert!(is_locked(&err), "{name}: {err:#}");
         }
     }
 }

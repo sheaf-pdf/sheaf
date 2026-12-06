@@ -51,9 +51,9 @@ use sheaf_doc::{Document, Source};
 use sheaf_edit::{Bring, FormBring, Op, OutlineBring, Rotation};
 use sheaf_image::raster::PixelFormat;
 use sheaf_ops::NoProgress;
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 use sheaf_util::{Checksum, checksum_hex};
 
 /// `doc` Rewritten by the new writer, as a save to another file plans it.

@@ -7278,7 +7278,6 @@ dependencies = [
  "sheaf-edit",
  "sheaf-image",
  "sheaf-util",
- "thiserror 2.0.21",
 ]
 
 [[package]]

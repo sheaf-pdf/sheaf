@@ -6,7 +6,12 @@
 //! `VERSION` it keeps there) are one number. A move of the build is a move
 //! of the family's pin and an edit of the script; this test names none.
 //!
-//! The binding refuses a library that lacks a function of its API, so on
+//! The library is bound as sheaf binds it, by sheaf-render's one binding
+//! ([`sheaf_render::pdfium::backend`]), which in a test run takes the
+//! library named here: `$PDFIUM_LIB_DIR`'s where it's set, and otherwise
+//! the first on its search, the fetched one, none being beside the test's
+//! binary (checked here; `tests/library_search.rs` holds the order). The
+//! binding refuses a library that lacks a function of its API, so on
 //! every system CI runs this on, passing is also the proof that the
 //! fetched library binds.
 //!
@@ -81,19 +86,38 @@ fn the_binding_the_script_and_the_fetched_library_are_one_build() {
     let fetched = (!chosen).then(|| fetched_build(&dir));
 
     let lib = Pdfium::pdfium_platform_library_name_at_path(&dir);
-    let pdfium = Pdfium::new(Pdfium::bind_to_library(&lib).unwrap_or_else(|e| {
+    assert!(
+        lib.symlink_metadata().is_ok(),
+        "{} isn't there: run scripts/fetch-pdfium.sh",
+        lib.display()
+    );
+    if !chosen {
+        // The search's places before the fetched library: the binary's
+        // `lib/` and its folder, which a test run leaves empty.
+        let exe = std::env::current_exe().expect("this binary's path");
+        let beside = exe.parent().expect("its folder");
+        for before in [beside.join("lib"), beside.to_path_buf()] {
+            let there = Pdfium::pdfium_platform_library_name_at_path(&before);
+            assert!(
+                there.symlink_metadata().is_err(),
+                "{} would be bound before {}",
+                there.display(),
+                lib.display()
+            );
+        }
+    }
+    let backend = sheaf_render::pdfium::backend().unwrap_or_else(|e| {
         let said = fetched.map_or_else(
             || "a library chosen by $PDFIUM_LIB_DIR".to_owned(),
             |n| format!("chromium/{n} by its VERSION"),
         );
         panic!(
-            "{} ({said}) doesn't bind ({e:?}): a library that doesn't bind isn't the build \
-             pdfium-render binds (the feature pdfs names); scripts/fetch-pdfium.sh fetches \
-             chromium/{script}",
+            "{e:#} ({} is {said}): a library that doesn't bind isn't the build pdfium-render \
+             binds (the feature pdfs names); scripts/fetch-pdfium.sh fetches chromium/{script}",
             lib.display()
         )
-    }));
-    let binding = binding_build(pdfium.bindings().version());
+    });
+    let binding = binding_build(backend.pdfium().bindings().version());
 
     assert_eq!(
         binding, script,

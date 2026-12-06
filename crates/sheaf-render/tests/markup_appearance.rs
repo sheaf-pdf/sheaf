@@ -25,7 +25,7 @@ use sheaf_edit::{PageSize, Rotation};
 use sheaf_image::raster::PixelFormat;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, appearance_text};
-use sheaf_render::{Draw, Job, Renderer};
+use sheaf_render::{Draw, Job};
 
 fn tempdir() -> PathBuf {
     // Counted, not timed: the tests run at once, and macOS's clock only

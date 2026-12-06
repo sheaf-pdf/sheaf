@@ -41,7 +41,7 @@
 //!   source lives: its requests fail with why it didn't. An open does what
 //!   it did before (a key names what its engine opens), and a damaged
 //!   file's repair takes tens of milliseconds a try. An opener that asks
-//!   is told when PDFium refuses its engine's bytes ([`OpenError::Refused`],
+//!   is told when PDFium refuses its engine's bytes ([`is_refused`],
 //!   [`Opener::on_refused`]), and a render or a query that says where else
 //!   its page is ([`Req::fallback`], [`EnginePool::query`]) reads it from
 //!   there instead.
@@ -80,7 +80,7 @@ use futures::channel::{mpsc as stream, oneshot};
 use sheaf_image::raster::PixelFormat;
 
 use crate::pdfium::PdfiumEngine;
-use crate::{Draw, FormType, Job, OpenError, PageIndex, RenderRequest, Rendered, Renderer};
+use crate::{Draw, FormType, Job, PageIndex, RenderRequest, Rendered, is_refused};
 
 /// The screen's group and patch engines at most, pinned ones included:
 /// two groups for each pane of a split window and two for the thumbnail
@@ -154,9 +154,9 @@ impl Opener {
     }
 
     /// This opener, `refused` run on the worker when PDFium refuses its
-    /// engine's bytes ([`OpenError::Refused`]): at the failed open, and at
-    /// each request after that's told of it, so a document whose source
-    /// another one's request found refused learns it too.
+    /// engine's bytes ([`is_refused`]): at the failed open, and at each
+    /// request after that's told of it, so a document whose source another
+    /// one's request found refused learns it too.
     pub fn on_refused(self, refused: impl Fn() + Send + Sync + 'static) -> Opener {
         Opener {
             refused: Some(Arc::new(refused)),
@@ -169,7 +169,7 @@ impl Opener {
     /// refused it.
     fn unopened(&self, why: Arc<anyhow::Error>) -> anyhow::Error {
         if let Some(refused) = &self.refused
-            && OpenError::is_refused(&why)
+            && is_refused(&why)
         {
             refused();
         }
@@ -364,7 +364,7 @@ impl<T: From<Walked> + Send> Listener for stream::UnboundedSender<T> {
 /// instead: its fallback's engine and page, the fallback run once, when
 /// PDFium refused the engine's bytes; otherwise it fails, for `e`.
 fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Target<K>, PageIndex)> {
-    let fallback = fallback.filter(|_| OpenError::is_refused(&e)).ok_or(e)?;
+    let fallback = fallback.filter(|_| is_refused(&e)).ok_or(e)?;
     guarded("a fallback", fallback)
 }
 

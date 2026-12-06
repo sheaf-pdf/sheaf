@@ -17,7 +17,6 @@ use std::process::Command;
 
 use sheaf_doc::forms::fixture::Form;
 use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::Pdfium;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 /// What starts the line [`open_an_engine`] says its outcome on.

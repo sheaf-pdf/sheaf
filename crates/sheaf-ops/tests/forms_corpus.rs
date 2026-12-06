@@ -13,9 +13,9 @@ use std::sync::Mutex;
 use sheaf_doc::Store;
 use sheaf_doc::forms::corpus::{Corpus, Entry};
 use sheaf_doc::forms::{FieldKind, FormFacts, Report, check};
+use sheaf_render::FormType;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
-use sheaf_render::{FormType, Renderer};
 
 /// What became of one file.
 struct Outcome {

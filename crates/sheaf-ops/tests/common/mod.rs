@@ -50,7 +50,7 @@ use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{EngineInfo, EngineKind, InputKind, OcrEngine, OcrImage, OcrWord};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, Job, PageIndex, Renderer};
+use sheaf_render::{Draw, Job, PageIndex};
 
 /// Half of a row's inside, in pixels.
 pub const HALF_A_ROW: usize = 196 * 26 / 2;

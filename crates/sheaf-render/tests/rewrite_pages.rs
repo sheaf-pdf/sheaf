@@ -19,9 +19,9 @@ use sheaf_doc::tx::fixture::{duplicate, insert};
 use sheaf_doc::{Document, FixedCount, Src, Store};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 /// A box as written.
 fn rect(r: [i64; 4]) -> Object {

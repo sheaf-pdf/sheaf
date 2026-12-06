@@ -19,7 +19,7 @@ use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, Job, Renderer};
+use sheaf_render::{Draw, Job};
 
 fn red_page() -> Vec<u8> {
     page_drawing(b"1 0 0 rg 0 0 100 100 re f")
