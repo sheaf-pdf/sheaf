@@ -10,12 +10,12 @@
 //!
 //! An engine is the PDF family's PDFium document (`pdfs`' adapter, through
 //! `sheaf_doc::pdf::render`): its pages are drawn through the family's
-//! backend trait, and its text and form asked of PDFium itself. PDFium is
-//! process-global and not thread-safe, so every use of it holds the
-//! adapter's one lock (`PdfiumBackend::lock`): the pool's worker and the
-//! threads that open an engine of their own (a print, an export) take
-//! turns. A scan for blank pages and Trim White's, like OCR, read pages
-//! through the pool.
+//! trait for a document an engine opened (`RenderedDoc`), and its text
+//! and form asked of PDFium itself. PDFium is process-global and not
+//! thread-safe, so every use of it holds the adapter's one lock
+//! (`PdfiumBackend::lock`): the pool's worker and the threads that open
+//! an engine of their own (a print, an export) take turns. A scan for
+//! blank pages and Trim White's, like OCR, read pages through the pool.
 
 // Tests may use what clippy.toml bans (the lint ledger, M10.5 slice 19).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

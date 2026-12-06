@@ -10,8 +10,8 @@ publish = false
 # corpus of real ones (`forms::fixture`, `serialize::fixture`,
 # `forms::corpus`), for other crates' tests.
 fixtures = ["pdf-crypt/insecure-test-writer", "pdf-structure/insecure-test-writer"]
-# Pages drawn (`pdf::render`, M18 slice 25): pdfs' backend trait and its
-# PDFium adapter, and pdf-raster's options and pixmaps, for sheaf-render.
+# Pages drawn (`pdf::render`, M18 slice 25): pdfs' document trait and its
+# PDFium adapter, and pdf-raster's options, for sheaf-render.
 # A feature, so a build that draws nothing (the fuzz workspace) has no
 # PDFium binding and no raster crates.
 render = ["dep:pdfs"]
