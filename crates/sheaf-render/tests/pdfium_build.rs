@@ -9,11 +9,12 @@
 //! The library is bound as sheaf binds it, by sheaf-render's one binding
 //! ([`sheaf_render::pdfium::backend`]), which in a test run takes the
 //! library named here: `$PDFIUM_LIB_DIR`'s where it's set, and otherwise
-//! the first on its search, the fetched one, none being beside the test's
-//! binary (checked here; `tests/library_search.rs` holds the order). The
-//! binding refuses a library that lacks a function of its API, so on
-//! every system CI runs this on, passing is also the proof that the
-//! fetched library binds.
+//! the first on its search, the fetched one, none being in a place
+//! searched before it: beside the test's binary, or under `vendor/` in
+//! the test's working folder (checked here; `tests/library_search.rs`
+//! holds the order). The binding refuses a library that lacks a function
+//! of its API, so on every system CI runs this on, passing is also the
+//! proof that the fetched library binds.
 //!
 //! With `$PDFIUM_LIB_DIR` set (as sheaf-render reads it,
 //! [`sheaf_render::pdfium::lib_dir`]), a library chosen on purpose, the
@@ -26,6 +27,17 @@ use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// `vendor/pdfium/<os>-<arch>`: where the script fetches the library to,
+/// under the source's root, and what sheaf-render's search looks for
+/// under the working folder before that.
+fn vendored() -> PathBuf {
+    PathBuf::from(format!(
+        "vendor/pdfium/{}-{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ))
 }
 
 /// `default_build=<n>` in the script.
@@ -74,14 +86,7 @@ fn the_binding_the_script_and_the_fetched_library_are_one_build() {
     let script = script_build();
     let (dir, chosen) = match sheaf_render::pdfium::lib_dir() {
         Some(dir) => (dir, true),
-        None => (
-            root().join(format!(
-                "vendor/pdfium/{}-{}",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            )),
-            false,
-        ),
+        None => (root().join(vendored()), false),
     };
     let fetched = (!chosen).then(|| fetched_build(&dir));
 
@@ -93,10 +98,21 @@ fn the_binding_the_script_and_the_fetched_library_are_one_build() {
     );
     if !chosen {
         // The search's places before the fetched library: the binary's
-        // `lib/` and its folder, which a test run leaves empty.
+        // `lib/` and its folder, then `vendor/` under the working folder
+        // (a test's is its crate's), each of which a test run leaves
+        // empty. Run from the source's root, the last is the fetched
+        // library's own folder.
         let exe = std::env::current_exe().expect("this binary's path");
         let beside = exe.parent().expect("its folder");
-        for before in [beside.join("lib"), beside.to_path_buf()] {
+        let mut places = vec![beside.join("lib"), beside.to_path_buf()];
+        let here = std::env::current_dir()
+            .expect("the working folder")
+            .join(vendored());
+        let fetched_into = dir.canonicalize().expect("the fetched library's folder");
+        if here.canonicalize().ok() != Some(fetched_into) {
+            places.push(here);
+        }
+        for before in places {
             let there = Pdfium::pdfium_platform_library_name_at_path(&before);
             assert!(
                 there.symlink_metadata().is_err(),
