@@ -25,19 +25,38 @@
 //!   [`PdfiumEngine::render_appearances`] draws it (PDFium's flatten, then
 //!   a render, RGBA). The flatten changes the engine's document, so `ap=`
 //!   is taken last of its file.
+//! - **The page turned, by tile, and in the other byte order,** four
+//!   columns on a file's first page, between `tr=` and `ap=` ([`TURNED`]):
+//!   `tl=`, a [`tile`] of the page [`TILE_PAGE`] pixels wide, drawn as the
+//!   page view draws it ([`Draw::ALL`], BGRA); `tm=`, the same tile with
+//!   neither annotations nor widgets ([`CONTENT`]: the matrix path, BGRA);
+//!   `rt=`, the whole page [`WIDTH`] wide with its widgets and no
+//!   annotations ([`WIDGETS`], RGBA); and `mt=`, the tile with
+//!   [`MATRIX`], RGBA. Each draws the page turned as [`turn`] says: a
+//!   quarter turn for each of its path's checksum mod 4 and the column's
+//!   place among the four, so each turn of each column is drawn over about
+//!   a quarter of the files, and a file is turned in a narrowed run as in
+//!   a whole one. Each tile lies inside its page.
 //!
-//! Those four are every place sheaf-render configures a render. What the
-//! dump doesn't vary within them: every draw is the whole page, unturned,
-//! [`WIDTH`] wide, and `px=` and `mx=` are BGRA. A tile, a turned page and
-//! the RGBA order of those two are held on made pages
-//! (`tests/pixel_format.rs`, `tests/pool.rs`), not over the corpus.
+//! Between them those are every place sheaf-render configures a render,
+//! each of the four [`Draw`]s the page view draws with, the four turns,
+//! tiles and both byte orders. Sizes far past these are held on made pages
+//! (`tests/pixel_format.rs`), not over the corpus, and no draw here is of
+//! a tile past its page's edge.
 //!
 //! One thread, the files in their paths' order: PDFium's caches are the
 //! process's, so what it draws can turn on what it drew before, and in one
 //! order it draws the same, run to run. Two runs over the same code and
-//! library write the same file. The log names the PDFium library the
-//! process mapped and its SHA-256 (on Linux), so a run under another
-//! library than the one meant shows there.
+//! library write the same file. A file's turned columns are drawn after
+//! its other pages, just before `ap=`, so within a file every draw the
+//! dump had before them follows what it followed then. Later files' reads
+//! follow them too, and PDFium's character boxes turn on what the process
+//! drew before: when these four came, `chars=` moved on 760 of the 54,004
+//! pages, each with the same characters and text, and no other column on
+//! any page did (each of those pages' 75 files, read alone, reads the same
+//! with them as without). The log names the PDFium library the process
+//! mapped and its SHA-256 (on Linux), so a run under another library than
+//! the one meant shows there.
 //!
 //! `SHEAF_RENDER_DUMP=<file>` ([`DUMP`]) is where the lines go;
 //! `SHEAF_RENDER_DUMP_ONLY=<corpus paths, comma-separated>` ([`ONLY`])
@@ -46,8 +65,10 @@
 //! PNG, `<path>-<page>.<column>.png` (the path's `/`s `_`s), for the pages
 //! chosen one of two ways:
 //! - `SHEAF_RENDER_DUMP_AGAINST=<an earlier run's file>` ([`AGAINST`]):
-//!   each page whose `px=`, `mx=`, `tr=` or `ap=` isn't that file's (a
-//!   column that file lacks counts as moved), listed in
+//!   each page one of whose renders ([`RENDERS`]: `px=`, and on a first
+//!   page the seven others too) isn't that file's (a column that file
+//!   lacks counts as moved: a run against a file written before `tl=`,
+//!   `tm=`, `rt=` and `mt=` were keeps every first page), listed in
 //!   `<dir>/pages.tsv`;
 //! - `SHEAF_RENDER_DUMP_PAGES=<a file of lines: path, tab, page>`
 //!   ([`PAGES`]): those pages, such as another run's `pages.tsv`.
@@ -66,10 +87,10 @@
 //!
 //! The test that isn't ignored holds the dump to what it says on a form
 //! made here: one color of its first page's content changed moves that
-//! page's `px=`, `mx=`, `tr=` and `ap=` and nothing else, a run against the
-//! other keeps that page's renders alone, and the compare finds them
-//! differing in that color's box. Needs libpdfium
-//! (`scripts/fetch-pdfium.sh`), like the app itself.
+//! page's eight renders and nothing else, a run against the other keeps
+//! that page's renders alone, and the compare finds them differing in that
+//! color's box, wherever each render's turn and tile put it. Needs
+//! libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -119,9 +140,70 @@ const MATRIX: Draw = Draw {
     forms: false,
 };
 
+/// The page's content alone, neither annotations nor widgets: the matrix
+/// path too.
+const CONTENT: Draw = Draw {
+    annots: false,
+    forms: false,
+};
+
+/// The form's widgets and no other annotation.
+const WIDGETS: Draw = Draw {
+    annots: false,
+    forms: true,
+};
+
+/// How wide the page a [`tile`] is cut from is, once turned, in pixels:
+/// twice [`WIDTH`].
+const TILE_PAGE: u32 = 2 * WIDTH;
+
+/// Where a [`tile`] starts across, in pixels.
+const TILE_X: u32 = WIDTH / 2;
+
+/// The most a [`tile`] is each way, in pixels.
+const TILE_SIDE: u32 = 512;
+
+/// One of the columns of a file's first page drawn turned ([`TURNED`]).
+struct Turned {
+    name: &'static str,
+    /// A [`tile`], or the whole page [`WIDTH`] wide.
+    tile: bool,
+    draw: Draw,
+    format: PixelFormat,
+}
+
+/// The columns of a file's first page drawn turned, in their order: a
+/// column's place here is what its [`turn`] adds.
+const TURNED: [Turned; 4] = [
+    Turned {
+        name: "tl",
+        tile: true,
+        draw: Draw::ALL,
+        format: PixelFormat::Bgra,
+    },
+    Turned {
+        name: "tm",
+        tile: true,
+        draw: CONTENT,
+        format: PixelFormat::Bgra,
+    },
+    Turned {
+        name: "rt",
+        tile: false,
+        draw: WIDGETS,
+        format: PixelFormat::Rgba,
+    },
+    Turned {
+        name: "mt",
+        tile: true,
+        draw: MATRIX,
+        format: PixelFormat::Rgba,
+    },
+];
+
 /// The columns of a page's line that are renders, what a run keeping
 /// rasters chooses pages by.
-const RENDERS: [&str; 4] = ["px=", "mx=", "tr=", "ap="];
+const RENDERS: [&str; 8] = ["px=", "mx=", "tr=", "tl=", "tm=", "rt=", "mt=", "ap="];
 
 /// Every file the dump reads, by path, and the set that picks it: what
 /// `tier-interp` reads (content_interp.rs's `picks`), every form, the
@@ -202,6 +284,39 @@ fn read_columns(engine: &PdfiumEngine, page: PageIndex) -> Vec<String> {
     vec![size, chars, text]
 }
 
+/// The turn the column at `place` among [`TURNED`] draws the first page
+/// of the file at `path` at: a quarter turn clockwise for each of the
+/// path's checksum mod 4 and `place`. So each turn of each column is drawn
+/// over about a quarter of the files, the four columns of a file are drawn
+/// at four turns, and a file turns alike in every run.
+fn turn(path: &str, place: usize) -> Rotation {
+    let by = sheaf_util::checksum(path.as_bytes()) % 4 + place as u128;
+    Rotation::from_degrees(90 * (by % 4) as i32)
+}
+
+/// The tile a tile column draws of `page` turned by `rotation`: of the page
+/// [`TILE_PAGE`] pixels wide once turned (and as tall as a whole page of
+/// that width is, by the page's size), the part from [`TILE_X`] across
+/// and a quarter of the way down, up to [`TILE_SIDE`] each way, and inside
+/// the page.
+fn tile(engine: &PdfiumEngine, page: PageIndex, rotation: Rotation) -> anyhow::Result<Job> {
+    let shown = engine.page_size(page)?.rotated(rotation);
+    let page_width = TILE_PAGE;
+    let page_height = ((page_width as f32) * shown.height / shown.width.max(1.0))
+        .round()
+        .max(1.0) as u32;
+    let (x, y) = (TILE_X, page_height / 4);
+    Ok(Job::Tile {
+        page_width,
+        page_height,
+        x,
+        y,
+        w: TILE_SIDE.min(page_width - x),
+        h: TILE_SIDE.min(page_height - y),
+        rotation,
+    })
+}
+
 /// A render's column, `name=<width>x<height>:<checksum of its pixels>`,
 /// and the raster put in `kept` where rasters are kept.
 fn drawn(
@@ -227,9 +342,9 @@ fn drawn(
 }
 
 /// The lines of the file at `path` in `bytes`: its own, then one a page
-/// (the file's doc says what each holds), `ap=` on the first where
-/// `form`. Each page's renders go to `keep`, if any, once its line is
-/// whole.
+/// (the file's doc says what each holds), the [`TURNED`] columns on the
+/// first, turned as `path` says, and `ap=` there too where `form`. Each
+/// page's renders go to `keep`, if any, once its line is whole.
 fn dump_file(path: &str, bytes: Arc<[u8]>, form: bool, mut keep: Option<&mut Keep>) -> Vec<String> {
     let engine = match PdfiumEngine::open_bytes(bytes, None) {
         Ok(engine) => engine,
@@ -276,6 +391,22 @@ fn dump_file(path: &str, bytes: Arc<[u8]>, form: bool, mut keep: Option<&mut Kee
         lines.push(line);
     }
     if let Some((mut columns, mut rasters)) = first {
+        // Drawn after the other pages, so the draws before them follow
+        // what they did before these columns were.
+        for (place, turned) in TURNED.iter().enumerate() {
+            let rotation = turn(path, place);
+            let job = match turned.tile {
+                true => tile(&engine, PageIndex(0), rotation),
+                false => Ok(Job::Page {
+                    width: WIDTH,
+                    rotation,
+                }),
+            };
+            let render = job
+                .and_then(|job| engine.render_with(PageIndex(0), job, turned.format, turned.draw));
+            let kept = keep.is_some().then_some(&mut rasters);
+            columns.push(drawn(turned.name, render, kept));
+        }
         if form {
             let ap = engine.render_appearances(PageIndex(0), WIDTH);
             columns.push(drawn("ap", ap, keep.is_some().then_some(&mut rasters)));
@@ -686,12 +817,27 @@ fn columns(line: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The made file's path, one whose checksum is 0 mod 4, so that its
+/// columns drawn turned turn by none, a quarter, a half and three quarters
+/// in [`TURNED`]'s order.
+const MADE: &str = "made-here.pdf";
+
 #[test]
 fn a_color_of_the_content_moves_its_renders_and_nothing_else() {
-    let dump = |color| dump_file("made.pdf", form_in(color).into(), true, None);
+    // The made file's path turns its four turned columns by none, a
+    // quarter, a half and three quarters: each tile holds part of the box
+    // (one turned a half wouldn't), and `rt=` draws it upside down.
+    let turns: Vec<Rotation> = (0..4).map(|place| turn(MADE, place)).collect();
+    use Rotation::{R0, R90, R180, R270};
+    assert_eq!(turns, [R0, R90, R180, R270]);
+
+    let dump = |color| dump_file(MADE, form_in(color).into(), true, None);
     let (blue, green) = (dump("0 0 1"), dump("0 0.5 0"));
     assert_eq!(blue.len(), 3, "a file line and two pages: {blue:#?}");
-    assert_eq!(blue[0], "made.pdf\t-\tfile\tok\tpages=2\tform=acroform");
+    assert_eq!(
+        blue[0],
+        format!("{MADE}\t-\tfile\tok\tpages=2\tform=acroform")
+    );
     assert_eq!(green[0], blue[0]);
 
     let (first, again) = (columns(&blue[1]), columns(&green[1]));
@@ -699,35 +845,68 @@ fn a_color_of_the_content_moves_its_renders_and_nothing_else() {
     assert_eq!(
         named,
         [
-            "ap", "chars", "kind", "mx", "page", "path", "px", "size", "text", "tr"
+            "ap", "chars", "kind", "mt", "mx", "page", "path", "px", "rt", "size", "text", "tl",
+            "tm", "tr"
         ],
         "{}",
         blue[1]
     );
+    let order: Vec<&str> = (blue[1].split('\t').skip(3))
+        .filter_map(|c| c.split_once('=').map(|(name, _)| name))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "size", "chars", "text", "px", "mx", "tr", "tl", "tm", "rt", "mt", "ap"
+        ],
+        "the turned columns after `tr=` and before `ap=`"
+    );
     assert!(!blue[1].contains("err:"), "{}", blue[1]);
     assert_eq!(first["size"], "612x792");
-    assert_eq!(first["px"].split(':').next(), Some("612x792"));
+    let size = |c: &str| first[c].split(':').next().unwrap().to_string();
+    assert_eq!(size("px"), "612x792");
+    // The tiles are a whole TILE_SIDE square, inside pages 1,224 by 1,584
+    // and 1,224 by 946; `rt=`, turned a half, is as tall as `px=`.
+    assert_eq!(
+        ["tl", "tm", "rt", "mt"].map(size),
+        ["512x512", "512x512", "612x792", "512x512"]
+    );
     assert_eq!(first["text"].split(':').next(), Some("6"), "Page 1");
     let moved: Vec<&str> = (first.iter())
         .filter(|(name, value)| again.get(*name) != Some(value))
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(moved, ["ap", "mx", "px", "tr"], "{}\n{}", blue[1], green[1]);
+    assert_eq!(
+        moved,
+        ["ap", "mt", "mx", "px", "rt", "tl", "tm", "tr"],
+        "{}\n{}",
+        blue[1],
+        green[1]
+    );
     // Each column is a draw of its own: no two of a page are the same.
-    let draws: BTreeSet<&String> = (["px", "mx", "tr", "ap"].iter().map(|c| &first[*c])).collect();
-    assert_eq!(draws.len(), 4, "{}", blue[1]);
+    let draws: BTreeSet<&String> = (RENDERS.iter())
+        .map(|c| &first[c.trim_end_matches('=')])
+        .collect();
+    assert_eq!(draws.len(), RENDERS.len(), "{}", blue[1]);
 
     // The second page is the same, and has none of the first page's other
-    // three renders.
+    // seven renders.
     assert_eq!(green[2], blue[2]);
     let second = columns(&blue[2]);
-    assert!(["mx", "tr", "ap"].iter().all(|c| !second.contains_key(*c)));
+    let others = ["mx", "tr", "tl", "tm", "rt", "mt", "ap"];
+    assert!(others.iter().all(|c| !second.contains_key(*c)));
     assert!(second.contains_key("px"), "{}", blue[2]);
 
     // A run against the blue one's file chooses the first page alone and
-    // keeps its four renders; one run by that run's list keeps them too;
-    // and the two sets differ in the blue box alone, every pixel of it
-    // (72 to 272 across, 192 to 292 down), by all a channel can.
+    // keeps its eight renders; one run by that run's list keeps them too;
+    // and the two sets differ in the blue box alone, every pixel of it, by
+    // all a channel can: on the page 612 wide, 72 to 272 across and 192 to
+    // 292 down, or turned a half, 340 to 540 and 500 to 600; in the tile
+    // unturned, of the page twice that, the box's part from the tile's
+    // corner (306, 396) to (544, 584); and in the tiles turned a quarter
+    // and three quarters, of a page 1,224 by 946 (1,224 px to 792 pt),
+    // its parts from (466, 0) to (512, 185) and from (0, 289) to
+    // (146, 512), each pixel its edges cross counted whole.
     let earlier = earlier_renders(&blue.join("\n"));
     assert!(moved_from(&earlier, &green[1]));
     assert!(!moved_from(&earlier, &green[2]));
@@ -735,34 +914,29 @@ fn a_color_of_the_content_moves_its_renders_and_nothing_else() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render_dump");
     let _ = std::fs::remove_dir_all(&dir);
     let mut against = Keep::new(dir.join("green"), By::Against(earlier));
-    let again = dump_file(
-        "made.pdf",
-        form_in("0 0.5 0").into(),
-        true,
-        Some(&mut against),
-    );
+    let again = dump_file(MADE, form_in("0 0.5 0").into(), true, Some(&mut against));
     assert_eq!(again, green, "keeping rasters moves no line");
     against.finish();
-    assert_eq!(against.kept, ["made.pdf\t1"]);
+    assert_eq!(against.kept, [format!("{MADE}\t1")]);
     let list = std::fs::read_to_string(dir.join("green/pages.tsv")).unwrap();
-    assert_eq!(list, "made.pdf\t1\n");
+    assert_eq!(list, format!("{MADE}\t1\n"));
     let mut by_list = Keep::new(dir.join("blue"), By::Pages(listed(&list)));
-    dump_file(
-        "made.pdf",
-        form_in("0 0 1").into(),
-        true,
-        Some(&mut by_list),
-    );
-    assert_eq!(by_list.kept, ["made.pdf\t1"]);
+    dump_file(MADE, form_in("0 0 1").into(), true, Some(&mut by_list));
+    assert_eq!(by_list.kept, [format!("{MADE}\t1")]);
     let lines = compared(&dir.join("blue"), &dir.join("green"));
-    let box_of = |name: &str| format!("{name}\t612x792\t20000\t255\t72,192,272,292");
+    let png = |name: &str, how: &str| format!("{MADE}-1.{name}.png\t{how}");
+    let page = |name: &str| png(name, "612x792\t20000\t255\t72,192,272,292");
     let expected = [
         "name\tsize\tdiffering\tmost\tbox".to_string(),
-        box_of("made.pdf-1.ap.png"),
-        box_of("made.pdf-1.mx.png"),
-        box_of("made.pdf-1.px.png"),
-        box_of("made.pdf-1.tr.png"),
-        "4 pairs: 0 the same, 4 differ; 0 in one directory alone".to_string(),
+        page("ap"),
+        png("mt", "512x512\t32558\t255\t0,289,146,512"),
+        page("mx"),
+        page("px"),
+        png("rt", "612x792\t20000\t255\t340,500,540,600"),
+        png("tl", "512x512\t44744\t255\t0,0,238,188"),
+        png("tm", "512x512\t8510\t255\t466,0,512,185"),
+        page("tr"),
+        "8 pairs: 0 the same, 8 differ; 0 in one directory alone".to_string(),
     ];
     assert_eq!(lines, expected);
 
@@ -773,6 +947,6 @@ fn a_color_of_the_content_moves_its_renders_and_nothing_else() {
         let image = image::open(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         image.to_rgba8().get_pixel(0, 0).0
     };
-    assert_eq!(corner("made.pdf-1.tr.png")[3], 0);
-    assert_eq!(corner("made.pdf-1.px.png"), [255, 255, 255, 255]);
+    assert_eq!(corner(&format!("{MADE}-1.tr.png"))[3], 0);
+    assert_eq!(corner(&format!("{MADE}-1.px.png")), [255, 255, 255, 255]);
 }

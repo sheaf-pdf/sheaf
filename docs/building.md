@@ -93,9 +93,11 @@ lists them):
   content interpreter's tiers read, through sheaf-render's engine (its
   size, a checksum of its characters with their boxes, one of its text,
   and one of its pixels as the page view draws it, and on a file's first
-  page as the matrix path and PDFium's flatten draw it, a line a page):
-  run before and after a move of PDFium's build or of pdfium-render, and
-  `diff` the two files.
+  page as the matrix path, a stamp's transparent picture and PDFium's
+  flatten draw it, and four more, turned as the file's path says: by
+  tile, with the view's other draws, and in RGBA; a line a page): run
+  before and after a move of PDFium's build or of pdfium-render, or a
+  change to how sheaf-render has PDFium draw, and `diff` the two files.
 - `just tier-pages` sets the page table beside PDFium over the scans,
   signatures and conformance suites and the pool sample: each file PDFium
   opens opens as a source, with PDFium's count of pages, each at

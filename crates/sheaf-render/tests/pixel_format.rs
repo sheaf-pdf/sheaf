@@ -1,14 +1,19 @@
 //! Rasters come back in the byte order they're asked for: a red page is
-//! B=0,G=0,R=255 as BGRA and R=255,G=0,B=0 as RGBA.
+//! B=0,G=0,R=255 as BGRA and R=255,G=0,B=0 as RGBA. And what a render
+//! holds, byte for byte, where a draw is at its edges: a stamp's clear
+//! pixels; a tile of a page 40,000 pixels wide; a tile 20,000 wide; and a
+//! whole page of more than 2^26 pixels. Those sizes are far past what the
+//! view asks, but an export at a high resolution or a zoomed-in tile asks
+//! them, and PDFium draws them: whatever stands in front of it must too.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_edit::Rotation;
-use sheaf_image::raster::PixelFormat;
+use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
+use sheaf_render::{Draw, Job, Renderer};
 
 fn red_page() -> Vec<u8> {
     page_drawing(b"1 0 0 rg 0 0 100 100 re f")
@@ -93,4 +98,112 @@ fn a_transparent_render_is_rgba_and_clear_where_nothing_is_drawn() {
         .render(PageIndex(0), page, PixelFormat::Rgba)
         .unwrap();
     assert_eq!(&view.data[(4 * 20 + 15) * 4..][..4], &[255, 255, 255, 255]);
+}
+
+/// What a transparent render holds where nothing is drawn, RGBA.
+const CLEAR: [u8; 4] = [255, 255, 255, 0];
+
+#[test]
+fn a_transparent_render_holds_these_bytes_where_nothing_is_drawn() {
+    // Red in the page's lower left quarter, 10 px square at 20 px wide.
+    let bytes = page_drawing(b"1 0 0 rg 0 0 50 50 re f");
+    let engine = PdfiumEngine::open_bytes(bytes.into(), None).unwrap();
+    let stamp = engine.render_transparent(PageIndex(0), 20).unwrap();
+    let pixel = |x: usize, y: usize| match x < 10 && y >= 10 {
+        true => [255, 0, 0, 255],
+        false => CLEAR,
+    };
+    let expected: Vec<u8> = (0..20)
+        .flat_map(|y| (0..20).flat_map(move |x| pixel(x, y)))
+        .collect();
+    assert_eq!((stamp.width, stamp.height), (20, 20));
+    assert_eq!(stamp.data, expected);
+}
+
+/// Red where the page is left of its middle and blue right of it: every
+/// pixel of a render of it is known where its middle falls between two
+/// pixels.
+fn halves() -> Vec<u8> {
+    page_drawing(b"1 0 0 rg 0 0 50 100 re f 0 0 1 rg 50 0 50 100 re f")
+}
+
+/// A row of `n` red pixels then `n` blue, BGRA.
+fn red_then_blue(n: usize) -> Vec<u8> {
+    [[0, 0, 255, 255].repeat(n), [255, 0, 0, 255].repeat(n)].concat()
+}
+
+/// The two ways sheaf-render has PDFium draw a page's content: with its
+/// widgets, and placed by a matrix with none.
+const DRAWS: [Draw; 2] = [
+    Draw::ALL,
+    Draw {
+        annots: true,
+        forms: false,
+    },
+];
+
+/// Checks `raster` is `width` by `height` and that each of its rows is
+/// `row`, naming the first pixel that isn't (printed whole, a raster this
+/// size would be hundreds of megabytes).
+fn assert_rows(raster: &Raster, (width, height): (u32, u32), row: &[u8], what: &str) {
+    assert_eq!((raster.width, raster.height), (width, height), "{what}");
+    assert_eq!(raster.data.len(), row.len() * height as usize, "{what}");
+    for (y, got) in raster.data.chunks_exact(row.len()).enumerate() {
+        if got != row {
+            let (got, want) = (got.as_chunks::<4>().0, row.as_chunks::<4>().0);
+            let x = (got.iter().zip(want)).position(|(a, b)| a != b).unwrap();
+            let (a, b) = (got[x], want[x]);
+            panic!("{what}: pixel ({x}, {y}) is {a:?}, not {b:?}");
+        }
+    }
+}
+
+/// Each of [`DRAWS`] of `job` of the [`halves`] page, BGRA, checked by
+/// [`assert_rows`].
+fn draws_of_halves(job: Job, size: (u32, u32), row: &[u8]) {
+    let engine = PdfiumEngine::open_bytes(halves().into(), None).unwrap();
+    for draw in DRAWS {
+        let raster = (engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw))
+            .unwrap_or_else(|e| panic!("{job:?} with {draw:?}: {e:#}"));
+        assert_rows(&raster, size, row, &format!("{job:?} with {draw:?}"));
+    }
+}
+
+#[test]
+fn a_small_tile_of_a_page_40000_pixels_wide_draws() {
+    // 64 px square across the page's middle, at 20,000.
+    let job = Job::Tile {
+        page_width: 40_000,
+        page_height: 40_000,
+        x: 19_968,
+        y: 20_000,
+        w: 64,
+        h: 64,
+        rotation: Rotation::R0,
+    };
+    draws_of_halves(job, (64, 64), &red_then_blue(32));
+}
+
+#[test]
+fn a_tile_20000_pixels_wide_draws() {
+    let job = Job::Tile {
+        page_width: 20_000,
+        page_height: 20_000,
+        x: 0,
+        y: 10_000,
+        w: 20_000,
+        h: 16,
+        rotation: Rotation::R0,
+    };
+    draws_of_halves(job, (20_000, 16), &red_then_blue(10_000));
+}
+
+#[test]
+fn a_whole_page_of_more_than_2_to_the_26_pixels_draws() {
+    // 8,200 by 8,200 is 67,240,000 pixels, 268,960,000 bytes.
+    let job = Job::Page {
+        width: 8_200,
+        rotation: Rotation::R0,
+    };
+    draws_of_halves(job, (8_200, 8_200), &red_then_blue(4_100));
 }
