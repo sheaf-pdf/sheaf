@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use sheaf_doc::pdf::render::{BackendError, Refusal};
+use sheaf_doc::pdf::render::BackendError;
 use sheaf_edit::{Box2, PageSize, Rotation};
 use sheaf_image::raster::{PixelFormat, Raster};
 
@@ -152,30 +152,41 @@ pub fn is_locked(err: &anyhow::Error) -> bool {
 }
 
 /// Whether `err`, anywhere in its chain, is the file refused whatever the
-/// password (the PDF family's [`BackendError::Refused`]): PDFium's verdict
-/// on the file as it loaded it (its format, a security handler it doesn't
-/// support, bytes that didn't read, or no reason), which the same bytes
-/// give again; or sheaf's own ([`refused`]). sheaf may still read the file
-/// (M10.5 slice 13: its pages are then drawn from sheaf's copy).
+/// password: PDFium's verdict on the file as it loaded it (the PDF
+/// family's [`BackendError::Refused`]: its format, a security handler it
+/// doesn't support, bytes that didn't read, or no reason), which the same
+/// bytes give again; or sheaf's own word that no engine is opened on it
+/// ([`refused`]). sheaf may still read the file (M10.5 slice 13: its pages
+/// are then drawn from sheaf's copy).
 pub fn is_refused(err: &anyhow::Error) -> bool {
     err.chain().any(|c| {
-        matches!(
-            c.downcast_ref::<BackendError>(),
-            Some(BackendError::Refused { .. })
-        )
+        c.is::<NotOpened>()
+            || matches!(
+                c.downcast_ref::<BackendError>(),
+                Some(BackendError::Refused { .. })
+            )
     })
 }
 
 /// A refusal of sheaf's own, saying `why`: an engine's open that fails as
 /// PDFium's refusal of its file does ([`is_refused`]), so a request told
-/// of it reads its page from where else it is.
+/// of it reads its page from where else it is. No engine was asked, so it
+/// isn't the family's error, which is an engine's verdict on a file.
 pub fn refused(why: impl Into<String>) -> anyhow::Error {
-    BackendError::Refused {
-        reason: Refusal::Unknown,
-        error: why.into().into(),
-    }
-    .into()
+    NotOpened(why.into()).into()
 }
+
+/// An engine sheaf didn't ask to open, and why ([`refused`]).
+#[derive(Debug)]
+struct NotOpened(String);
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no engine was opened: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotOpened {}
 
 pub mod pdfium {
     use super::*;
@@ -766,4 +777,33 @@ pub struct Rendered {
     pub request: RenderRequest,
     pub raster: Raster,
     pub render_time: std::time::Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use sheaf_doc::pdf::render::Refusal;
+
+    use super::*;
+
+    /// A refusal of sheaf's own is told as PDFium's is, under whatever it's
+    /// wrapped in, in its own words, and isn't the family's error (no
+    /// engine was asked); a locked file and any other failure are neither.
+    #[test]
+    fn a_refusal_of_sheafs_own_is_told_as_one_and_isnt_the_familys() {
+        let own = refused("its source was refused since the page's view").context("an overlay");
+        assert!(is_refused(&own) && !is_locked(&own));
+        assert!(own.chain().all(|c| !c.is::<BackendError>()));
+        assert_eq!(
+            format!("{own:#}"),
+            "an overlay: no engine was opened: its source was refused since the page's view"
+        );
+
+        let no_header = std::io::Error::other("no header");
+        let engines = anyhow::Error::new(BackendError::refused(Refusal::Format, no_header));
+        assert!(is_refused(&engines.context("an engine")));
+        let locked = anyhow::Error::new(BackendError::Locked);
+        assert!(is_locked(&locked) && !is_refused(&locked));
+        let other = anyhow::anyhow!("a closed engine");
+        assert!(!is_refused(&other) && !is_locked(&other));
+    }
 }

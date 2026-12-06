@@ -200,7 +200,9 @@ impl Views {
                 let open = move || {
                     let refused = Src::upgrade(&told).is_some_and(|src| src.base_refused());
                     if over && refused && realizer.view(&st, page, &inputs)?.engine != engine {
-                        return Err(sheaf_render::refused("refused since the page's view"));
+                        return Err(sheaf_render::refused(
+                            "its source was refused since the page's view",
+                        ));
                     }
                     let r = realizer.open(&st, engine, &inputs)?;
                     Ok((r.segments, r.password))
