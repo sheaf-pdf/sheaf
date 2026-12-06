@@ -8,7 +8,8 @@
 //! Past them, what the PDF family's adapter holds sheaf to (M18 slice 25):
 //! a tile that overhangs its page is white past the edge, with widgets
 //! and without, and a side past 65,535 pixels is refused by the family's
-//! limit, where PDFium drew it before.
+//! limit, where PDFium drew it before: a tile that wide, and a whole page
+//! under a point wide at the width of the view's preview.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
@@ -27,12 +28,17 @@ fn red_page() -> Vec<u8> {
 
 /// A page 100 pt square whose content is `content`.
 fn page_drawing(content: &[u8]) -> Vec<u8> {
+    page_of(100.into(), 100.into(), content)
+}
+
+/// A page `width` by `height` points whose content is `content`.
+fn page_of(width: Object, height: Object, content: &[u8]) -> Vec<u8> {
     let mut pdf = Pdf::with_version("1.5");
     let pages_id = pdf.new_object_id();
     let content = pdf.add_object(Stream::new(dictionary! {}, content.to_vec()));
     let page = pdf.add_object(dictionary! {
         "Type" => Object::name("Page"), "Parent" => pages_id, "Contents" => content,
-        "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+        "MediaBox" => vec![0.into(), 0.into(), width, height],
     });
     pdf.objects.insert(
         pages_id,
@@ -290,14 +296,54 @@ fn a_tile_70000_pixels_wide_is_refused_by_the_familys_limit() {
         let Err(e) = engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw) else {
             panic!("{job:?} with {draw:?} drew");
         };
-        assert!(
-            matches!(
-                e.downcast_ref::<BackendError>(),
-                Some(BackendError::Raster(RasterError::Limit(
-                    LimitKind::Dimensions
-                )))
-            ),
-            "{job:?} with {draw:?}: {e:#}"
-        );
+        assert!(past_a_side(&e), "{job:?} with {draw:?}: {e:#}");
     }
+}
+
+/// Whether `e` is the family's refusal of a bitmap's sides.
+fn past_a_side(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<BackendError>(),
+        Some(BackendError::Raster(RasterError::Limit(
+            LimitKind::Dimensions
+        )))
+    )
+}
+
+#[test]
+fn a_page_under_a_point_wide_is_refused_whole_where_its_height_passes_the_limit() {
+    // A page 0.4 by 612 points. A whole page is sized by its width, and
+    // a width under a point scales as a point, so it comes out `width`
+    // times 612 high: no page past PDF's 14,400 points is needed to ask
+    // for a side past 65,535, only a narrow one.
+    let narrow = page_of(0.4.into(), 612.into(), b"1 0 0 rg 0 0 1 612 re f");
+    let engine = PdfiumEngine::open_bytes(narrow.into(), None).unwrap();
+    let size = engine.page_size(PageIndex(0)).unwrap();
+    assert!(
+        (size.width - 0.4).abs() < 1e-6 && size.height == 612.0,
+        "{size:?}"
+    );
+    let whole = |width, rotation| Job::Page { width, rotation };
+    for draw in EVERY_DRAW {
+        let render = |job| engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw);
+        // 100 wide is 61,200 high, inside the limit: drawn.
+        let page = render(whole(100, Rotation::R0))
+            .unwrap_or_else(|e| panic!("100 wide with {draw:?}: {e:#}"));
+        assert_eq!((page.width, page.height), (100, 61_200), "{draw:?}");
+        // The view's preview is 320 wide, so 195,840 high: refused by the
+        // family's limit, where PDFium drew it before.
+        let Err(e) = render(whole(320, Rotation::R0)) else {
+            panic!("320 wide with {draw:?} drew");
+        };
+        assert!(past_a_side(&e), "320 wide with {draw:?}: {e:#}");
+        // Turned a quarter the page is 612 wide, and 320 of it one high.
+        let page = render(whole(320, Rotation::R90))
+            .unwrap_or_else(|e| panic!("turned with {draw:?}: {e:#}"));
+        assert_eq!((page.width, page.height), (320, 1), "turned, {draw:?}");
+    }
+    // A stamp's picture is sized the same way.
+    let Err(e) = engine.render_transparent(PageIndex(0), 320) else {
+        panic!("a stamp's picture 320 wide drew");
+    };
+    assert!(past_a_side(&e), "{e:#}");
 }

@@ -595,7 +595,10 @@ pub mod pdfium {
         /// Page `page`'s size in pixels `width` wide once turned by
         /// `rotation`, as sheaf has always sized a whole page: PDFium's
         /// size of it (as it shows, its `/Rotate` applied), turned, the
-        /// height scaled in `f32` and rounded, each side at least 1.
+        /// height scaled in `f32` and rounded, each side at least 1. A
+        /// width under a point scales as a point, so such a page comes out
+        /// `width` times its height in points high: past 65,535 at most
+        /// widths, where the family refuses it ([`LIMITS`]).
         fn sized(&self, page: PageIndex, width: u32, rotation: Rotation) -> Result<(u32, u32)> {
             let shown = self.page_size(page)?.rotated(rotation);
             let w = width.max(1);
