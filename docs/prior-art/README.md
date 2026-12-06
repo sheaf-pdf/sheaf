@@ -40,9 +40,11 @@ The gpui-kit spike itself is in [../gpui-kit-eval.md](../gpui-kit-eval.md).
 5. **PDFium is one lock per process.** pdfium-render's `thread_safe` is a
    global mutex taken a call at a time: 0.9.6 takes it in all 478 of its
    calls, where 0.9.4 left 185 of 467 out (one in every load). sheaf holds
-   its own lock all the same (`pdfium::lock` in sheaf-render; M10 slice
-   1's note, recounted in M18 slice 26): a fair one, held across the many
-   calls of one engine call. Real parallelism means more processes (Chrome) or a second,
+   a lock of its own all the same (M10 slice 1's note, recounted in M18
+   slice 26), since M18 slice 25 the PDF family's PDFium adapter's
+   (`PdfiumBackend::lock`; sheaf-render's own `pdfium::lock` before): a
+   fair one, held across the many calls of one engine call, which a
+   thread may take again. Real parallelism means more processes (Chrome) or a second,
    thread-safe engine (hayro, later).
 6. **Acrobat exposes its render trade-offs as user toggles** (one-page
    lookahead cache, 2D GPU acceleration, smooth zooming, "show large images").

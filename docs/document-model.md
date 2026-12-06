@@ -4362,9 +4362,12 @@ an engine of its own). Whole classes are left out by the render's flags,
 not by what the overlay writes: `PageView.annots` is PDFium's
 `FPDF_ANNOT` (annotations but widgets), `forms` its `FPDF_FFLDraw` (the
 form's widgets, which PDFium draws only that way, slice 2), and a render
-with neither goes by a matrix whose placement matches the `FFLDraw`
-path's pixel for pixel, at every rotation and for tiles
-(`PdfiumEngine::render_with(page, job, format, Draw)`). Per-id hiding and
+without widgets goes by a matrix that places the page where the
+`FFLDraw` path does, from PDFium's own size of it, at every rotation and
+for tiles (`PdfiumEngine::render_with(page, job, format, Draw)`, which the
+PDF family's PDFium adapter draws since M18 slice 25). Placed alike, the
+two are not always drawn alike: PDFium's two calls may draw the same
+content otherwise. Per-id hiding and
 dragging go through overlays: a hidden or dragged annotation is written
 under its own key with its hidden flag (`/F` 2), so it hides on its page
 and not on a duplicate. Under `ByHost` the overlay leaves sheaf's marks
@@ -4504,8 +4507,10 @@ too: sheaf finds `%PDF-` anywhere, PDFium only in the first 1,024 bytes.
 Files PDFium opens pay nothing for this: the pool tells the source when
 an engine over its bytes (its base engine, its view patch, or a group's
 section over a sound base) fails to open with a load error
-(`OpenError::Refused`: any error of PDFium's load but a password; never a
-cancelled request or a closed engine), at that open and at each request
+(the PDF family's `BackendError::Refused`, which `sheaf_render::is_refused`
+finds: any error of PDFium's load but a password, which is
+`BackendError::Locked`; never a cancelled request or a closed engine), at
+that open and at each request
 told of the failure after (`Opener::on_refused`, so another document on
 the same bytes learns it too), and the source keeps it for its life
 (`Source::base_refused`). From then on no page of the source is
@@ -4613,13 +4618,15 @@ every engine of every document: the app makes one for the process
 with that document's realizer. A request names its engine and how to
 open it (`Target { engine, open: Opener, budget }`): the opener gives the
 engine's segments and password (a source's bytes; the bytes and a section
-after them; or a file of its own), read through one `Read + Seek` that
-fills each read across the segments' boundary (`Segments`, slice 2) by
-`PdfiumEngine::open_segments`, with no copy; `Opener::base` or
+after them; or a file of its own), read as one file across the segments'
+boundary by `PdfiumEngine::open_segments`, with no copy (the PDF family's
+`Segments`, a `ByteSource` over the buffers, since M18 slice 25; sheaf's
+own `Read + Seek` before, slice 2); `Opener::base` or
 `overlay` says whether it's a base engine; and its probe says whether the
-source is still a document's (a `Weak<Source>`). sheaf-render doesn't
-depend on sheaf-doc, so the pool is generic over its key and knows
-nothing of the realizer. Renders (`Req`), queries (`query`, a closure
+source is still a document's (a `Weak<Source>`). The pool is generic over
+its key and knows nothing of the realizer: sheaf-render depends on
+sheaf-doc only for the door to the family's render backend
+(`sheaf_doc::pdf::render`). Renders (`Req`), queries (`query`, a closure
 run on an engine's page, falling back as a render does, from slice 14;
 `form_type`) and walks over a document's pages (`walk`, slice 14: four
 pages a turn between renders, each on its own engine, several at once,
@@ -4833,7 +4840,7 @@ impl<K> EnginePool<K> {                               // sheaf_render::pool
 
 ### Characters in PageSpace
 
-`Renderer::page_chars` gives each character PDFium extracts with its
+`PdfiumEngine::page_chars` gives each character PDFium extracts with its
 loose box as PDFium has it, in the page's user space (PageSpace, §5), and
 the angle it's drawn at, counter-clockwise (PDFium's
 `FPDFText_GetCharAngle` is clockwise, and is turned around); a character
