@@ -8,10 +8,16 @@
 //!    `pdf_gfx`, `pdf_annots` (M18 slice 24), `pdf_forms` (M10 slice 6),
 //!    `pdf_semantics` (M18 slice 21), `pdfs`, `pdf_raster` or `pdf_images`
 //!    (M18 slice 25) in a `use`, path or macro body.
+//!
+//! `pdfs` is also a word, the plural a PDF editor's code gives a local
+//! or a field. So it's a hit only where it's the crate: in a `use` or an
+//! `extern crate`, or leading a path of two or more segments
+//! (`pdfs::Pdf`), in code or in a macro's body. A `pdfs` alone is a
+//! value.
 
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Spacing, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{Ident, UseTree};
 
@@ -86,6 +92,10 @@ const ALL_BANNED: &[&str] = &[
     "pdf_images",
 ];
 
+/// Of the banned names, the ones that are words too: a hit only as a
+/// crate is named (the file's doc), not as an identifier alone.
+const WORDS: &[&str] = &["pdfs"];
+
 #[test]
 fn a_probe_catches_uses_paths_and_macros_but_not_strings() {
     let src = r#"
@@ -103,6 +113,52 @@ fn f() -> pdf_structure::Result<()> {
     let lines: Vec<usize> = scan.lines.into_iter().map(|(l, _)| l).collect();
     assert_eq!(lines, [2, 4, 6]);
     assert_eq!(DOOR_ONLY.len() + GONE.len(), ALL_BANNED.len());
+}
+
+#[test]
+fn a_probe_takes_pdfs_for_the_crate_only_where_it_names_one() {
+    let src = r#"
+use pdfs::Pdf;
+use pdfs as family;
+extern crate pdfs;
+use crate::library::pdfs;
+fn f(pdfs: Vec<Vec<u8>>, held: Held) -> usize {
+    let n = match list() {
+        Ok(pdfs) => pdfs,
+        Err(_) => return held.pdfs.len(),
+    };
+    log::info!("{} files", pdfs.len());
+    let _first = vec![pdfs];
+    let _doc = pdfs::Pdf::open(n);
+    let _made = make!(pdfs::raster::Limits::DEFAULT);
+    let _kept = ::pdfs::BackendError::Locked;
+    let pdf_objects = 1;
+    pdf_objects
+}
+"#;
+    let file = syn::parse_file(src).unwrap();
+    let mut scan = Scan::new(ALL_BANNED);
+    scan.visit_file(&file);
+    let hits: Vec<(usize, &str)> = scan.lines.into_iter().collect();
+    // The crate, each way it's named; a module of sheaf's own with the
+    // name, in a `use`, counts (the scan can't tell it from a re-export
+    // of the crate). Not the parameter, the binding and its use, the
+    // field, or the value in a macro. A name that isn't a word is a hit
+    // alone, as it always was.
+    assert_eq!(
+        hits,
+        [
+            (2, "pdfs"),
+            (3, "pdfs"),
+            (4, "pdfs"),
+            (5, "pdfs"),
+            (13, "pdfs"),
+            (14, "pdfs"),
+            (15, "pdfs"),
+            (17, "pdf_objects"),
+        ]
+    );
+    assert!(WORDS.iter().all(|word| DOOR_ONLY.contains(word)));
 }
 
 fn rust_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
@@ -141,18 +197,36 @@ impl<'b> Scan<'b> {
         }
     }
 
+    /// `ident` where a crate is named: a hit if it's banned.
     fn check(&mut self, ident: &Ident) {
+        self.check_as(ident, true);
+    }
+
+    /// `ident`, a hit if it's banned; one of [`WORDS`] only where
+    /// `names_a_crate` (a `use`, an `extern crate`, or more of a path
+    /// after it).
+    fn check_as(&mut self, ident: &Ident, names_a_crate: bool) {
         for &banned in self.banned {
-            if ident == banned {
+            if ident == banned && (names_a_crate || !WORDS.contains(&banned)) {
                 self.lines.insert((ident.span().start().line, banned));
             }
         }
     }
 
     fn tokens(&mut self, stream: TokenStream) {
-        for tt in stream {
+        let mut tokens = stream.into_iter().peekable();
+        while let Some(tt) = tokens.next() {
             match tt {
-                TokenTree::Ident(i) => self.check(&i),
+                TokenTree::Ident(i) => {
+                    // More of a path after it: `::`, its first colon
+                    // joined to its second.
+                    let leads = matches!(
+                        tokens.peek(),
+                        Some(TokenTree::Punct(p))
+                            if p.as_char() == ':' && p.spacing() == Spacing::Joint
+                    );
+                    self.check_as(&i, leads);
+                }
                 TokenTree::Group(g) => self.tokens(g.stream()),
                 _ => {}
             }
@@ -163,7 +237,7 @@ impl<'b> Scan<'b> {
 impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_path(&mut self, p: &'ast syn::Path) {
         if let Some(first) = p.segments.first() {
-            self.check(&first.ident);
+            self.check_as(&first.ident, p.segments.len() > 1);
         }
         visit::visit_path(self, p);
     }
