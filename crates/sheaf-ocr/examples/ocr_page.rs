@@ -9,9 +9,9 @@ use sheaf_edit::Rotation;
 use sheaf_image::raster::PixelFormat;
 use sheaf_ocr::geom::PxToPt;
 use sheaf_ocr::{EngineKind, OcrConfig, OcrImage, build_engine};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);

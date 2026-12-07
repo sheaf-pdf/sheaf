@@ -17,9 +17,10 @@
 //! pool, at M10.5 slice 6 and at M18 slice 17, none did, over 23,628
 //! pages.
 //!
-//! Ignored: it reads every page of 402 files with PDFium. It binds PDFium
-//! itself, since it reads page objects, which the engine doesn't show
-//! (`scripts/fetch-pdfium.sh`):
+//! Ignored: it reads every page of 402 files with PDFium. It asks PDFium
+//! itself, through sheaf-render's one binding and under its lock
+//! ([`sheaf_render::pdfium::backend`]), since it reads page objects, which
+//! the engine doesn't show (`scripts/fetch-pdfium.sh`):
 //!
 //! ```sh
 //! cargo test -p sheaf-render --test content_lexer -- --ignored --nocapture
@@ -27,12 +28,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
-use pdfium_render::prelude::*;
 use sheaf_doc::content::{ContentFault, PageContent, ResCx, Tok, name, res_cx, tokens};
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 use sheaf_doc::pdf::{Dictionary, LazyPdf, Object, ObjectId};
 use sheaf_doc::source::{Limits, PageFacts};
 use sheaf_doc::store::{BlobKind, Store};
@@ -69,22 +70,6 @@ impl Kinds {
         .filter(|(_, a, b)| a != b)
         .collect()
     }
-}
-
-/// PDFium, bound from the directory `$PDFIUM_LIB_DIR` names, as
-/// sheaf-render reads it, else from this source tree's `vendor/`.
-fn pdfium() -> Pdfium {
-    let dir = sheaf_render::pdfium::lib_dir().unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../vendor/pdfium/{}-{}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ))
-    });
-    Pdfium::new(
-        Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(&dir))
-            .expect("libpdfium (scripts/fetch-pdfium.sh)"),
-    )
 }
 
 /// What PDFium makes of each page: its objects, or None when it can't
@@ -331,8 +316,9 @@ fn token_boundaries_match_pdfium_page_objects() {
         })
         .collect();
     let started = Instant::now();
-    // PDFium on one thread at a time; sheaf's reading beside it.
-    let pdfium = Mutex::new(pdfium());
+    // PDFium on one thread at a time, under its lock; sheaf's reading
+    // beside it.
+    let backend = sheaf_render::pdfium::backend().expect("libpdfium (scripts/fetch-pdfium.sh)");
     let outcomes = each_entry(&entries, |entry| {
         let mut out = Outcome::default();
         let Ok(bytes) = std::fs::read(corpus.path(entry)) else {
@@ -341,8 +327,8 @@ fn token_boundaries_match_pdfium_page_objects() {
         };
         let bytes: Arc<[u8]> = bytes.into();
         let shown = {
-            let pdfium = pdfium.lock().unwrap();
-            pdfium_pages(&pdfium, &bytes)
+            let _pdfium = backend.lock();
+            pdfium_pages(backend.pdfium(), &bytes)
         };
         let kind = BlobKind::file(Path::new(&entry.path), None);
         let (Some(shown), Ok(src)) = (shown, Store::new().open(bytes.clone(), kind)) else {

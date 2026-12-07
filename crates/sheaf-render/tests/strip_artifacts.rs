@@ -19,9 +19,9 @@ use sheaf_doc::pdf::{Document as Pdf, Object, ObjectId, Stream, dictionary};
 use sheaf_doc::source::Limits;
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 /// The page's size, in points and so in pixels.
 const W: u32 = 300;

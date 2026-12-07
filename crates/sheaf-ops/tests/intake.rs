@@ -36,8 +36,8 @@ use sheaf_ops::intake::{Batch, Batching, Files, Landing, Pages, RawPage, Session
 use sheaf_ops::scan::{Profile, ScanOptions, ScanReport, clean_image, scan};
 use sheaf_ops::session::{SaveTo, Session};
 use sheaf_ops::{NoProgress, Progress, Tracker, was_cancelled};
+use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{PageIndex, Renderer};
 
 /// A page of lines of "words" on off-white paper with a little sensor
 /// noise, and a blue mark: the words' lengths and gaps, and the lines'

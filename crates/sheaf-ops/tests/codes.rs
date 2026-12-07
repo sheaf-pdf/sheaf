@@ -13,7 +13,6 @@ use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_image::codes::fixture::{Degradation::Threshold, degrade};
 use sheaf_image::codes::{self, Code, PageCodes, Patch, Reader as _, Symbology};
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 /// The words [`real_text_page`] draws, as a tax form's.

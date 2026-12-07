@@ -23,7 +23,6 @@ use sheaf_doc::tx::fixture::rotate;
 use sheaf_doc::{Document, FixedCount, Source, Store};
 use sheaf_edit::{Rotation, Turn};
 use sheaf_render::PageIndex;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 /// What a save `how` writes of `doc`, or why it didn't, and what the

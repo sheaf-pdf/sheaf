@@ -15,8 +15,8 @@ use sheaf_doc::export::Export;
 use sheaf_doc::pdf::{Dictionary, Document as Pdf, Object, Stream, dictionary, literal};
 use sheaf_doc::text_layer::fixture as saved;
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{PageIndex, Renderer};
 
 /// `bytes` on PDFium, its first page drawn 612 pixels wide.
 fn drawn(bytes: &[u8]) -> Raster {

@@ -20,7 +20,6 @@ use sheaf_doc::forms::corpus::{Corpus, Entry};
 use sheaf_doc::geom::Geom;
 use sheaf_edit::PageSize;
 use sheaf_render::PageIndex;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 /// Each page's size as the page table has it.

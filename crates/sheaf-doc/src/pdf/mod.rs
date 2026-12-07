@@ -18,6 +18,9 @@
 //! - The common structures ([`semantics`]: `pdf-semantics`, M18 slice 21):
 //!   the date a mark is made at, name and number trees, the page tree's
 //!   walk and what a file's XMP claims it conforms to.
+//! - Pages drawn, with the `render` feature (`render`: `pdfs`' backend
+//!   trait and its PDFium adapter, and `pdf-raster`'s options and pixmaps,
+//!   M18 slice 25).
 //! - Where the family's readers tell what they read past ([`fault`]).
 
 pub mod annots;
@@ -28,6 +31,8 @@ pub mod fonts;
 pub mod forms;
 pub mod gfx;
 mod reader;
+#[cfg(feature = "render")]
+pub mod render;
 pub mod semantics;
 mod stream;
 #[cfg(any(test, feature = "fixtures"))]

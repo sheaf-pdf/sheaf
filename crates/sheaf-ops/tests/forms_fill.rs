@@ -66,8 +66,8 @@ use sheaf_doc::pdf::{
 use sheaf_doc::tx::fixture as fx;
 use sheaf_doc::{AnnotId, Document, EditError, Store};
 use sheaf_ops::NoProgress;
+use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{PageIndex, Renderer};
 
 use common::fields::{TOLERANCE, differing_in, flat_at, live_at, one_other};
 use common::{

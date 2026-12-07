@@ -55,7 +55,7 @@ use sheaf_edit::{Anchor, AnnotRef, BlobSel, MarkPatch, NewMark, Op, PageRef, Pag
 use sheaf_image::raster::PixelFormat;
 use sheaf_ops::text::{Found, Text};
 use sheaf_ops::views::Views;
-use sheaf_render::{Budget, EnginePool, Job, OpenError, Owner, Rendered};
+use sheaf_render::{Budget, EnginePool, Job, Owner, Rendered, is_refused};
 
 use crate::comments_panel::ExportKind;
 use crate::{
@@ -1410,7 +1410,7 @@ impl DocView {
                         }
                         doc.forms.form_type = form_type;
                     }
-                    Err(e) if OpenError::is_refused(&e) => {
+                    Err(e) if is_refused(&e) => {
                         doc.notice = Some(
                             "PDFium can't read this file as saved, so its pages are drawn from \
                              sheaf's copy"
@@ -8715,7 +8715,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn printing_previewing_and_exporting_write_no_temp_file() {
         use sheaf_ops::export::{ExportJob, Format, TiffMode};
-        use sheaf_render::Renderer;
         use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::{AtomicBool, Ordering};
         let Some(path) = std::env::var_os(ALONE).map(PathBuf::from) else {

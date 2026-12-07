@@ -235,14 +235,14 @@ boundaries:
     #!/usr/bin/env bash
     set -euo pipefail
     bad=$(cargo tree -p sheaf-image -e normal --prefix none | awk '{print $1}' | sort -u \
-      | grep -E '^(lopdf|pdf-.*|pdfium-render|gpui-pre|tesseract|oar-ocr|ort|sheaf-(doc|render|ocr|ops|ui|app|plugin|print))$' || true)
+      | grep -E '^(lopdf|pdf-.*|pdfs|pdfium-render|gpui-pre|tesseract|oar-ocr|ort|sheaf-(doc|render|ocr|ops|ui|app|plugin|print))$' || true)
     [ -z "$bad" ] || { echo "sheaf-image depends on: $bad"; exit 1; }
     deps=$(cargo tree -p sheaf-util -e normal --prefix none | awk '{print $1}' | sort -u | xargs)
     [ "$deps" = "sheaf-util twox-hash" ] || { echo "sheaf-util depends on: $deps"; exit 1; }
     bad=$(cargo tree -p sheaf-edit -e normal --prefix none | awk '{print $1}' | sort -u \
       | grep -E '^sheaf-' | grep -vx 'sheaf-edit' || true)
     [ -z "$bad" ] || { echo "sheaf-edit depends on: $bad"; exit 1; }
-    for pkg in pdf-objects pdf-filters pdf-crypt pdf-structure pdf-content-streams pdf-fonts pdf-gfx pdf-forms pdf-semantics; do
+    for pkg in pdf-objects pdf-filters pdf-crypt pdf-structure pdf-content-streams pdf-fonts pdf-gfx pdf-forms pdf-semantics pdfs pdf-raster pdf-images; do
       bad=$(cargo tree --workspace -e all -i "$pkg" --prefix depth 2>/dev/null | awk '/^1sheaf-/ {print $1}' | sed 's/^1//' | sort -u \
         | grep -vx 'sheaf-doc' || true)
       [ -z "$bad" ] || { echo "crates outside sheaf-doc depend on $pkg directly: $bad"; exit 1; }
@@ -637,20 +637,25 @@ fields-dump out:
 structures-dump out:
     SHEAF_STRUCTURES_DUMP="{{ absolute_path(out) }}" scripts/test-capped.sh cargo test -p sheaf-doc --release --lib -- --ignored --nocapture --exact source::dump::structures_dump
 
-# What PDFium gives of every page of the files tier-interp reads, through
-# sheaf-render's engine, written to `out`, numbers and checksums only: a
-# line a file (how PDFium opened it, its page count, its form's type) and
-# one a page (its size, a checksum of its characters with their boxes and
+# What PDFium gives of every page of the files tier-interp reads,
+# through sheaf-render's engine, whose pages the PDF family's PDFium
+# adapter draws, written to `out`, numbers and checksums only: a line a
+# file (how PDFium opened it, its page count, its form's type) and one a
+# page (its size, a checksum of its characters with their boxes and
 # angles, one of its text, and one of its pixels 612 wide as the page
 # view draws them; on a file's first page also as the matrix path draws
-# it and as a stamp's picture is drawn, transparent, and for a form as
-# PDFium's flatten does: every place sheaf-render configures a render,
-# each a whole page, unturned). It asserts nothing: run it
-# before and after a move of PDFium's build or of pdfium-render, or a
-# change to how sheaf-render has PDFium draw, over the same corpus, and
-# `diff` the two files. One thread, the files in order, so two runs over
-# the same code and library write the same file; the log names the
-# library the process mapped and its SHA-256.
+# it and as a stamp's picture is drawn, transparent, then four more each
+# turned as the file's path says (a tile as the view draws it, the same
+# tile with neither annotations nor widgets, the whole page with widgets
+# and no annotations in RGBA, and the tile with annotations and no
+# widgets in RGBA), and for a form as PDFium's flatten does: every way
+# sheaf-render asks for a draw, with each of the view's draws, the four
+# turns, tiles and both byte orders). It asserts nothing: run it before
+# and after a move of PDFium's build, of pdfium-render or of the PDF
+# layer's pin, or a change to how sheaf-render asks for a draw, over the
+# same corpus, and `diff` the two files. One thread, the files in order,
+# so two runs over the same code and library write the same file; the
+# log names the library the process mapped and its SHA-256.
 # SHEAF_RENDER_DUMP_ONLY=<corpus paths, comma-separated> narrows it and
 # prints its lines. In a whole run SHEAF_RENDER_DUMP_RASTERS=<dir> keeps
 # as PNG the renders of each page that differs from
@@ -659,7 +664,7 @@ structures-dump out:
 # test's other half sets two such directories side by side
 # (crates/sheaf-render/tests/render_dump.rs says how). In release, about
 # 25 minutes.
-[doc("What PDFium gives of every corpus page, a line a page, written to a file: diff two runs across a move of PDFium's build")]
+[doc("What PDFium gives of every corpus page, a line a page, written to a file: diff two runs across a move of PDFium's build or the PDF layer's pin")]
 [group('corpus')]
 render-dump out:
     SHEAF_RENDER_DUMP="{{ absolute_path(out) }}" scripts/test-capped.sh cargo test -p sheaf-render --release --test render_dump -- --ignored --nocapture --exact render_dump

@@ -21,8 +21,8 @@ use sheaf_doc::serialize::fixture::object_streams_of;
 use sheaf_doc::tx::fixture::rotate;
 use sheaf_doc::{Document, Store};
 use sheaf_edit::Turn;
+use sheaf_render::FormType;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{FormType, Renderer};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sheaf-forms-{name}-{}", std::process::id()));

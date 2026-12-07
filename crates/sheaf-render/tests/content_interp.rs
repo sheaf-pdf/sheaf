@@ -57,8 +57,9 @@
 //! widths, as their heights, from the face it draws in, the system's
 //! where the system has the font. PDFium's stock Helvetica can't be given
 //! `/Widths`, so its glyphs, each first on its line, are held to their
-//! origins only. It binds PDFium itself, behind one lock, as it reads the
-//! text page and the page objects, which the engine doesn't show
+//! origins only. It asks PDFium itself, through sheaf-render's one
+//! binding and under its lock ([`pdfium`]), as it reads the text page and
+//! the page objects, which the engine doesn't show
 //! (`scripts/fetch-pdfium.sh`).
 //!
 //! # Over the corpus
@@ -143,10 +144,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map};
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 
-use pdfium_render::prelude::*;
 use sheaf_doc::content::fixture::{self, Fixture};
 use sheaf_doc::content::interp::{Error, GfxError, Glyph, Kind, Opts, Refused, encode, interpret};
 use sheaf_doc::content::{
@@ -155,6 +155,8 @@ use sheaf_doc::content::{
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::geom::{Affine, Rect};
 use sheaf_doc::materialize::ObjKey;
+use sheaf_doc::pdf::render::pdfium::PdfiumLock;
+use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
 use sheaf_doc::pdf::{Dictionary, Object, ObjectId, Stream, StreamExt, dictionary};
 use sheaf_doc::serialize::append::{self, Base};
 use sheaf_doc::source::{Limits, PageFacts};
@@ -164,24 +166,30 @@ use sheaf_doc::store::{BlobKind, Src, Store};
 /// thousandth of a point, where both compute in `f32`.
 const EPSILON: f32 = 1e-3;
 
-/// PDFium, bound once from the directory `$PDFIUM_LIB_DIR` names, as
-/// sheaf-render reads it, else from this source tree's `vendor/`.
-fn pdfium() -> MutexGuard<'static, Pdfium> {
-    static PDFIUM: OnceLock<Mutex<Pdfium>> = OnceLock::new();
-    let bound = PDFIUM.get_or_init(|| {
-        let dir = sheaf_render::pdfium::lib_dir().unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../../vendor/pdfium/{}-{}",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            ))
-        });
-        Mutex::new(Pdfium::new(
-            Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(&dir))
-                .expect("libpdfium (scripts/fetch-pdfium.sh)"),
-        ))
-    });
-    bound.lock().unwrap_or_else(|e| e.into_inner())
+/// PDFium, held: sheaf-render's one binding of it
+/// ([`sheaf_render::pdfium::backend`]: the library `$PDFIUM_LIB_DIR` names,
+/// else this source tree's `vendor/`), under its lock until this is
+/// dropped. What is loaded through it is dropped first, being made after.
+fn pdfium() -> Held {
+    let backend = sheaf_render::pdfium::backend().expect("libpdfium (scripts/fetch-pdfium.sh)");
+    Held {
+        _lock: backend.lock(),
+        pdfium: backend.pdfium(),
+    }
+}
+
+/// PDFium with its lock held ([`pdfium`]).
+struct Held {
+    _lock: PdfiumLock,
+    pdfium: &'static Pdfium,
+}
+
+impl std::ops::Deref for Held {
+    type Target = Pdfium;
+
+    fn deref(&self) -> &Pdfium {
+        self.pdfium
+    }
 }
 
 /// A rectangle the interpreter gives as sheaf's, its sides as they are:

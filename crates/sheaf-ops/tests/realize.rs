@@ -55,7 +55,7 @@ use sheaf_ocr::{EngineKind, OcrConfig, OcrEvent, OcrRequest, PageSource};
 use sheaf_ops::views::{ViewPages, Views};
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
 use sheaf_render::pool::BACKGROUND_ENGINES;
-use sheaf_render::{Budget, Draw, Job, OpenError, PageIndex, Renderer};
+use sheaf_render::{Budget, Draw, Job, PageIndex, is_refused};
 
 use common::{Blind, crop, file, opened, views};
 
@@ -463,7 +463,7 @@ fn a_damaged_base_realizes_standalone() {
 fn a_base_pdfium_refuses_draws_every_page_from_its_realization() {
     let bytes = revision_cut_out(file(3, XrefKind::Table));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let mut d = opened(bytes.clone(), "refused.pdf", None);
     let last = d.page(2).unwrap();
     let header = fx::set_header(fx::header("Draft"), Some(&[last]));
@@ -493,7 +493,7 @@ fn a_base_pdfium_refuses_draws_every_page_from_its_realization() {
     let other = opened(bytes, "refused.pdf", None);
     let again = Views::new(views.pool().clone());
     let asked = block_on(views.pool().form_type(again.base(other.primary(), budget)));
-    assert!(OpenError::is_refused(&asked.unwrap().unwrap_err()));
+    assert!(is_refused(&asked.unwrap().unwrap_err()));
     assert!(other.primary().base_refused());
 }
 
@@ -506,7 +506,7 @@ fn a_base_pdfium_refuses_draws_every_page_from_its_realization() {
 fn a_source_pdfium_refuses_prints() {
     let bytes = revision_cut_out(file(3, XrefKind::Table));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let mut d = opened(bytes, "refused.pdf", None);
     let [first, last] = [0, 2].map(|i| d.page(i).unwrap());
     let ops = vec![
@@ -660,7 +660,7 @@ fn behind_junk(bytes: Vec<u8>) -> Vec<u8> {
 fn a_sound_base_pdfium_refuses_draws_from_its_groups() {
     let bytes = behind_junk(file(2, XrefKind::Table));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let mut d = opened(bytes, "junk.pdf", None);
     assert!(d.primary().base_sound());
     let [alone, edited] = [0, 1].map(|i| d.page(i).unwrap());

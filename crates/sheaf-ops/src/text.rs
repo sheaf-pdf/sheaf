@@ -33,7 +33,7 @@ use sheaf_doc::{
     DocState, PageChars, PageId, Query, RenderKey, Snapshot, TextHit, TextOpts, TextService,
 };
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, PageIndex, Renderer, Walked};
+use sheaf_render::{Budget, PageIndex, Walked};
 
 use crate::views::{Views, answered};
 

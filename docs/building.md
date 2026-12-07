@@ -19,16 +19,18 @@ cargo run -p sheaf-app           # the GPUI window
 
 **PDFium is one build,** chromium/8125 from
 [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries): the one
-whose API pdfium-render's feature binds (the workspace `Cargo.toml`), and
-a library that lacks any function of it doesn't bind. The fetch script
-checks each archive's sha256 before it unpacks it, keeps the build's
-`VERSION` beside the library, and puts each file in place by a rename, so
-a sheaf already running keeps the library it loaded. A pull that moves
-the build needs the script again: until then sheaf-render refuses the
-library in `vendor/`, and its error names the file and the script.
-`just doctor` says which build each `vendor/pdfium/*/` holds, and
-sheaf-render's `pdfium_build` test holds the feature, the script and the
-fetched library to one build.
+whose API pdfium-render's feature binds, which `pdfs` names (the PDF
+family's crate whose PDFium adapter sheaf draws through, at the pin in
+`Cargo.lock`, so the build moves with the family's pin), and a library
+that lacks any function of it doesn't bind. The fetch script checks each
+archive's sha256 before it unpacks it, keeps the build's `VERSION` beside
+the library, and puts each file in place by a rename, so a sheaf already
+running keeps the library it loaded. A pull that moves the build needs
+the script again: until then sheaf-render refuses the library in
+`vendor/`, and its error names the file and the script. `just doctor`
+says which build each `vendor/pdfium/*/` holds, and sheaf-render's
+`pdfium_build` test holds the feature, the script and the fetched library
+to one build.
 
 sheaf-render looks for the library beside the executable (its `lib/`,
 then its own directory: a packaged sheaf), then in
@@ -36,10 +38,14 @@ then its own directory: a packaged sheaf), then in
 source tree. The first of those that holds a library decides: one that
 doesn't bind is an error, never passed over for another further on
 (`library_search` holds this). Only where none holds a library is the
-system's tried; nothing says which build that one is, so a build of
-sheaf run that way may draw otherwise, and the log's `PDFium: bound …`
-line (at `info`) names what was bound. `PDFIUM_LIB_DIR=<dir>` binds that
-directory's library and no other.
+system's tried; nothing says which build that one is, so a build of sheaf
+run that way may draw otherwise, and the log's `PDFium: bound …` line (at
+`info`) names what was bound. `PDFIUM_LIB_DIR=<dir>` binds that
+directory's library and no other. What sheaf-render binds is the
+process's one PDFium: it hands the binding to the family's adapter
+(`sheaf_render::pdfium::backend()`), which draws every page, and every
+call into PDFium, the adapter's and sheaf's own (a page's text, the
+form's type, the tests'), holds the adapter's one lock.
 
 **Standard operations** are in the `justfile` (`cargo install just`; `just`
 lists them):
@@ -90,12 +96,16 @@ lists them):
   strings or XMP, or a move of the PDF layer's pin, and `diff` the two
   files.
 - `just render-dump <file>` writes what PDFium gives of every page the
-  content interpreter's tiers read, through sheaf-render's engine (its
-  size, a checksum of its characters with their boxes, one of its text,
-  and one of its pixels as the page view draws it, and on a file's first
-  page as the matrix path and PDFium's flatten draw it, a line a page):
-  run before and after a move of PDFium's build or of pdfium-render, and
-  `diff` the two files.
+  content interpreter's tiers read, through sheaf-render's engine, whose
+  pages the PDF family's PDFium adapter draws (its size, a checksum of
+  its characters with their boxes, one of its text, and one of its
+  pixels as the page view draws it, and on a file's first page as the
+  matrix path, a stamp's transparent picture and PDFium's flatten draw
+  it, and four more, turned as the file's path says: by tile, with the
+  view's other draws, and in RGBA; a line a page): run before and after
+  a move of PDFium's build, of pdfium-render or of the PDF layer's pin,
+  or a change to how sheaf-render asks for a draw, and `diff` the two
+  files.
 - `just tier-pages` sets the page table beside PDFium over the scans,
   signatures and conformance suites and the pool sample: each file PDFium
   opens opens as a source, with PDFium's count of pages, each at

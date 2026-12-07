@@ -19,9 +19,9 @@ use sheaf_doc::pdf::{Dictionary, Document as Pdf, LazyPdf, Object, Stream, XrefK
 use sheaf_doc::tx::fixture::{move_pages, rotate};
 use sheaf_edit::{Rotation, Turn};
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 /// A box as written.
 fn rect(r: [i64; 4]) -> Object {

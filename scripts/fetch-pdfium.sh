@@ -3,12 +3,13 @@
 # vendor/pdfium/<os>-<arch>/, where sheaf-render binds it.
 # Usage: scripts/fetch-pdfium.sh [linux-x64|linux-arm64|win-x64|mac-arm64|mac-x64]
 #
-# The build is the one pdfium-render's `pdfium_*` feature binds (the
-# workspace's Cargo.toml): a binding refuses a library that lacks any
-# function of its build's API. crates/sheaf-render/tests/pdfium_build.rs
-# holds that feature, this script's default and the VERSION it keeps
-# beside the library to one number, so a move of the build edits the
-# feature, `default_build` and the digests below together.
+# The build is the one pdfium-render's `pdfium_*` feature binds, which
+# pdfs names (the PDF family's crate sheaf binds PDFium through, at the pin
+# in Cargo.lock): a binding refuses a library that lacks any function of
+# its build's API. crates/sheaf-render/tests/pdfium_build.rs holds that
+# feature, this script's default and the VERSION it keeps beside the
+# library to one number, so a move of the build moves the family's pin and
+# edits `default_build` and the digests below together.
 #
 # The archive is checked against its sha256 before it is unpacked: the
 # build is sheaf's benchmark, and an archive replaced under the same tag

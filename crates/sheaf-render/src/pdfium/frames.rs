@@ -36,13 +36,13 @@ struct Device<'a> {
 
 impl<'a> Device<'a> {
     /// Page `index` of `engine`, which shows `geom`; None when PDFium
-    /// can't load it or nothing of it shows. Under [`lock`].
+    /// can't load it or nothing of it shows. Under the lock ([`backend`]).
     fn of(engine: &'a PdfiumEngine, index: u32, geom: &Geom) -> Option<Device<'a>> {
         let shown = geom.shown();
         if shown.width < 1.0 || shown.height < 1.0 {
             return None;
         }
-        let page = engine.doc.pages().get(index as i32).ok()?;
+        let page = engine.document().pages().get(index as i32).ok()?;
         let (w, h) = (
             (shown.width * SCALE).round(),
             (shown.height * SCALE).round(),
@@ -111,7 +111,7 @@ fn corners(corpus: &Corpus, entry: &Entry, every: bool) -> Option<(usize, Vec<St
         return Some((0, Vec::new()));
     }
     let engine = PdfiumEngine::open_bytes(bytes, None).ok()?;
-    let _pdfium = lock();
+    let _pdfium = backend().unwrap().lock();
     let (mut pages, mut differ) = (0, Vec::new());
     for index in wanted {
         let geom = src.geom(index);
@@ -191,7 +191,7 @@ fn turned_widgets(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>)
     }
     let form = sheaf_doc::forms::read(&src);
     let engine = PdfiumEngine::open_bytes(bytes, None).ok()?;
-    let _pdfium = lock();
+    let _pdfium = backend().unwrap().lock();
     let (mut widgets, mut differ) = (0, Vec::new());
     for (index, list) in form.widgets.iter().filter(|(i, _)| turned(i)) {
         let geom = src.geom(*index);
@@ -254,7 +254,7 @@ fn char_boxes(
         let Ok(read) = engine.page_chars(PageIndex(index)) else {
             continue;
         };
-        let _pdfium = lock();
+        let _pdfium = backend().unwrap().lock();
         let Some(device) = Device::of(engine, index, &geom) else {
             continue;
         };

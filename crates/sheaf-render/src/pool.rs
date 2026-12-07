@@ -41,7 +41,7 @@
 //!   source lives: its requests fail with why it didn't. An open does what
 //!   it did before (a key names what its engine opens), and a damaged
 //!   file's repair takes tens of milliseconds a try. An opener that asks
-//!   is told when PDFium refuses its engine's bytes ([`OpenError::Refused`],
+//!   is told when PDFium refuses its engine's bytes ([`is_refused`],
 //!   [`Opener::on_refused`]), and a render or a query that says where else
 //!   its page is ([`Req::fallback`], [`EnginePool::query`]) reads it from
 //!   there instead.
@@ -70,7 +70,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -81,7 +80,7 @@ use futures::channel::{mpsc as stream, oneshot};
 use sheaf_image::raster::PixelFormat;
 
 use crate::pdfium::PdfiumEngine;
-use crate::{Draw, FormType, Job, OpenError, PageIndex, RenderRequest, Rendered, Renderer};
+use crate::{Draw, FormType, Job, PageIndex, RenderRequest, Rendered, is_refused};
 
 /// The screen's group and patch engines at most, pinned ones included:
 /// two groups for each pane of a split window and two for the thumbnail
@@ -119,66 +118,6 @@ pub const OPEN_BYTES: usize = 4 << 20;
 /// of 128 then weighs 13.4 MB, inside [`ENGINE_BYTES`].
 pub const PAGE_BYTES: usize = 75 << 10;
 
-/// Bytes read one segment after another as one file: a source's bytes and
-/// a section after them, with no copy of either.
-pub(crate) struct Segments {
-    parts: Vec<Arc<[u8]>>,
-    /// Where each part starts.
-    starts: Vec<u64>,
-    len: u64,
-    pos: u64,
-}
-
-impl Segments {
-    pub(crate) fn new(segments: Vec<Arc<[u8]>>) -> Segments {
-        let parts: Vec<Arc<[u8]>> = segments.into_iter().filter(|s| !s.is_empty()).collect();
-        let mut starts = Vec::with_capacity(parts.len());
-        let mut len = 0;
-        for part in &parts {
-            starts.push(len);
-            len += part.len() as u64;
-        }
-        Segments {
-            parts,
-            starts,
-            len,
-            pos: 0,
-        }
-    }
-}
-
-impl Read for Segments {
-    /// Fills `buf` as far as the bytes go, across the segments'
-    /// boundaries: pdfium-render hands each of PDFium's block requests to
-    /// one read, and PDFium takes any count but zero for the whole block
-    /// (slice 2).
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut n = 0;
-        while n < buf.len() && self.pos < self.len {
-            let i = self.starts.partition_point(|&s| s <= self.pos) - 1;
-            let part = &self.parts[i][(self.pos - self.starts[i]) as usize..];
-            let k = part.len().min(buf.len() - n);
-            buf[n..n + k].copy_from_slice(&part[..k]);
-            n += k;
-            self.pos += k as u64;
-        }
-        Ok(n)
-    }
-}
-
-impl Seek for Segments {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let pos = match to {
-            SeekFrom::Start(pos) => Some(pos),
-            SeekFrom::End(by) => self.len.checked_add_signed(by),
-            SeekFrom::Current(by) => self.pos.checked_add_signed(by),
-        };
-        self.pos =
-            pos.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "before the start"))?;
-        Ok(self.pos)
-    }
-}
-
 /// What an engine opens: its segments, and the password they're read
 /// with.
 pub type Opened = (Vec<Arc<[u8]>>, Option<String>);
@@ -215,9 +154,9 @@ impl Opener {
     }
 
     /// This opener, `refused` run on the worker when PDFium refuses its
-    /// engine's bytes ([`OpenError::Refused`]): at the failed open, and at
-    /// each request after that's told of it, so a document whose source
-    /// another one's request found refused learns it too.
+    /// engine's bytes ([`is_refused`]): at the failed open, and at each
+    /// request after that's told of it, so a document whose source another
+    /// one's request found refused learns it too.
     pub fn on_refused(self, refused: impl Fn() + Send + Sync + 'static) -> Opener {
         Opener {
             refused: Some(Arc::new(refused)),
@@ -230,7 +169,7 @@ impl Opener {
     /// refused it.
     fn unopened(&self, why: Arc<anyhow::Error>) -> anyhow::Error {
         if let Some(refused) = &self.refused
-            && OpenError::is_refused(&why)
+            && is_refused(&why)
         {
             refused();
         }
@@ -425,7 +364,7 @@ impl<T: From<Walked> + Send> Listener for stream::UnboundedSender<T> {
 /// instead: its fallback's engine and page, the fallback run once, when
 /// PDFium refused the engine's bytes; otherwise it fails, for `e`.
 fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Target<K>, PageIndex)> {
-    let fallback = fallback.filter(|_| OpenError::is_refused(&e)).ok_or(e)?;
+    let fallback = fallback.filter(|_| is_refused(&e)).ok_or(e)?;
     guarded("a fallback", fallback)
 }
 
@@ -999,36 +938,4 @@ fn task() -> Option<u32> {
 #[cfg(not(target_os = "linux"))]
 fn task() -> Option<u32> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A read that crosses a boundary is filled from both sides of it, and
-    /// any count of segments, empty ones too, reads as one file.
-    #[test]
-    fn segments_fill_a_read_across_the_boundary() {
-        let parts: Vec<Arc<[u8]>> = [&b"abc"[..], b"", b"defg", b"h"].map(Arc::from).to_vec();
-        let mut s = Segments::new(parts);
-        assert_eq!(s.seek(SeekFrom::End(0)).unwrap(), 8);
-        s.seek(SeekFrom::Start(1)).unwrap();
-        let mut buf = [0; 6];
-        assert_eq!(s.read(&mut buf).unwrap(), 6);
-        assert_eq!(&buf, b"bcdefg");
-        let mut rest = [0; 4];
-        assert_eq!(s.read(&mut rest).unwrap(), 1);
-        assert_eq!(rest[0], b'h');
-        assert_eq!(s.read(&mut rest).unwrap(), 0);
-        s.seek(SeekFrom::Current(-6)).unwrap();
-        let mut all = Vec::new();
-        s.read_to_end(&mut all).unwrap();
-        assert_eq!(all, b"cdefgh");
-        assert!(s.seek(SeekFrom::Current(-9)).is_err());
-        let mut whole = [0; 8];
-        s.seek(SeekFrom::Start(0)).unwrap();
-        assert_eq!(s.read(&mut whole).unwrap(), 8);
-        assert_eq!(&whole, b"abcdefgh");
-        assert_eq!(Segments::new(Vec::new()).read(&mut whole).unwrap(), 0);
-    }
 }

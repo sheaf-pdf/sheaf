@@ -1283,6 +1283,26 @@ const RETIRED_M18: &[(&str, u8)] = &[
     // which `tx::flatten::on_rect` asks), not by a frame sheaf read of
     // the form itself.
     ("tx::flatten::placed", 24),
+    // An engine's calls are `pdfium::PdfiumEngine`'s own: no trait of
+    // sheaf's stands over its one engine.
+    ("Renderer", 25),
+    // Why an engine didn't open is the PDF family's (`BackendError::Locked`
+    // and `BackendError::Refused`), told by `is_locked` and `is_refused`,
+    // and a refusal of sheaf's own is made by `refused`. sheaf-doc's
+    // `source::OpenError`, why a source didn't open, stays and has a
+    // `Password` and an `is_password` too, so only the names it doesn't
+    // share are rows.
+    ("OpenError::Refused", 25),
+    ("OpenError::is_refused", 25),
+    // PDFium is bound once, for the family's adapter (`pdfium::backend`),
+    // and locked by the adapter's one lock (`PdfiumBackend::lock`). An
+    // engine reads its buffers through pdf-structure's `Segments`, and the
+    // adapter places and turns the page it draws.
+    ("pdfium::lock", 25),
+    ("pdfium::pdfium", 25),
+    ("pool::Segments", 25),
+    ("pdfium::placed", 25),
+    ("pdfium::turn", 25),
 ];
 
 /// The ledgers, with the words a hit names its slice by.
@@ -1362,10 +1382,23 @@ const QUALIFIED_ONLY: &[&str] = &[
     "points",
     "quads",
     "subtype",
-    // What places a form, a page or a glyph elsewhere (`Showing::placed`,
-    // sheaf-render's page matrix, tests' helpers): not the flatten's own,
-    // which placed a form by the frame sheaf read of it (M18 slice 24).
+    // What places a form or a glyph elsewhere (`Showing::placed`, tests'
+    // helpers): not the flatten's own, which placed a form by the frame
+    // sheaf read of it (M18 slice 24), nor sheaf-render's page matrix
+    // (M18 slice 25).
     "placed",
+    // The family's refusal (`BackendError::Refused`), the interpreter's
+    // (`content::interp::Refused`) and the pool's opener told of one; the
+    // function that tells one, `is_refused`; every other lock (the
+    // adapter's, a mutex's); `sheaf_render::pdfium` and the adapter's
+    // `pdfium()`; pdf-structure's `Segments`; and a test's turn: not
+    // sheaf-render's own (M18 slice 25).
+    "Refused",
+    "is_refused",
+    "lock",
+    "pdfium",
+    "Segments",
+    "turn",
     // A sink's `resource`, a glyph's `advance` and a file's font's
     // `encoding`: not what sheaf's own font trait and standard 14 had
     // (M18 slice 22).
@@ -1588,7 +1621,7 @@ const QUALIFIED_ONLY: &[&str] = &[
     // `TextMatch` the WIT's.
     "TextHit",
     "TextMatch",
-    // PDFium's text through `Renderer` (`page_text`, `page_text_len`,
+    // PDFium's text through `PdfiumEngine` (`page_text`, `page_text_len`,
     // `page_chars`), the plugin API's `page_text` and the `page_chars`
     // module.
     "page_text",

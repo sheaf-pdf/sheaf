@@ -14,9 +14,9 @@ use sheaf_doc::{PAGES, PageId};
 use sheaf_edit::Rotation;
 use sheaf_image::encode::{TiffPage, TiffWriter};
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::Job;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, Renderer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {

@@ -964,6 +964,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ccitt"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a91d31ca3100c5b69ece4742b24ade48e8d6cb4556af1b5fe01139d813c10f9c"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1156,6 +1165,15 @@ dependencies = [
  "serde",
  "termcolor",
  "unicode-width",
+]
+
+[[package]]
+name = "color"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]
@@ -2256,6 +2274,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fearless_simd"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+
+[[package]]
+name = "fearless_simd_macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.7",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2653,6 +2688,22 @@ name = "glam"
 version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
+
+[[package]]
+name = "glifo"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ae2e3b09ea1cc45c994a405e4d4154901d4caa867d3e1be3a02be641f62fefa"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "hashbrown 0.17.1",
+ "log",
+ "peniko",
+ "skrifa 0.49.0",
+ "smallvec",
+ "vello_common",
+]
 
 [[package]]
 name = "glob"
@@ -3145,6 +3196,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0de0aaa67d6974e0983f6d4ded918b73547db6cb82b61ac2de88576a45b0e81"
 
 [[package]]
+name = "guillotiere"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b17e70c989c36bad147b27a58d148c0741c51448aa5653436547323e524d0ab"
+dependencies = [
+ "euclid",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3226,6 +3286,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "hayro-ccitt"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "adbed896e99325bc312778bb9c9c289d795d51c12775c44dd5e4352f679c7e46"
+
+[[package]]
 name = "hayro-cmap"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3234,6 +3300,21 @@ dependencies = [
  "brotli",
  "hayro-postscript",
 ]
+
+[[package]]
+name = "hayro-jbig2"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb5c7f3a4eb551c2bb7fa16e268f728d4bc2a5c9b090554b8dc0ee2503fb5840"
+dependencies = [
+ "hayro-ccitt",
+]
+
+[[package]]
+name = "hayro-jpeg2000"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e5e5f2b3de970707fc22fd956d8f44211602939d5e4588603afa919cb7b3740"
 
 [[package]]
 name = "hayro-postscript"
@@ -3946,6 +4027,12 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -5266,7 +5353,7 @@ dependencies = [
 [[package]]
 name = "pdf-annots"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "pdf-content-streams",
  "pdf-fonts",
@@ -5279,7 +5366,7 @@ dependencies = [
 [[package]]
 name = "pdf-color"
 version = "0.1.0-alpha.2"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "pdf-objects",
  "thiserror 2.0.21",
@@ -5288,7 +5375,7 @@ dependencies = [
 [[package]]
 name = "pdf-content-streams"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "memchr",
  "pdf-color",
@@ -5303,7 +5390,7 @@ dependencies = [
 [[package]]
 name = "pdf-crypt"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "aes 0.9.3",
  "cbc 0.2.1",
@@ -5322,7 +5409,7 @@ dependencies = [
 [[package]]
 name = "pdf-filters"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "miniz_oxide 0.9.1",
  "thiserror 2.0.21",
@@ -5332,7 +5419,7 @@ dependencies = [
 [[package]]
 name = "pdf-fonts"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "hayro-cmap",
  "pdf-content-streams",
@@ -5346,7 +5433,7 @@ dependencies = [
 [[package]]
 name = "pdf-forms"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "pdf-annots",
  "pdf-content-streams",
@@ -5362,7 +5449,7 @@ dependencies = [
 [[package]]
 name = "pdf-gfx"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "pdf-color",
  "pdf-content-streams",
@@ -5375,9 +5462,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-images"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+dependencies = [
+ "ccitt",
+ "hayro-jbig2",
+ "hayro-jpeg2000",
+ "jpeg-encoder",
+ "pdf-color",
+ "pdf-content-streams",
+ "pdf-filters",
+ "pdf-objects",
+ "thiserror 2.0.21",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "pdf-linearize"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+dependencies = [
+ "bitstream-io",
+ "pdf-objects",
+ "pdf-semantics",
+ "pdf-structure",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pdf-objects"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "memchr",
  "pdf-tokenizer",
@@ -5385,9 +5501,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-raster"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+dependencies = [
+ "pdf-annots",
+ "pdf-color",
+ "pdf-content-streams",
+ "pdf-fonts",
+ "pdf-forms",
+ "pdf-gfx",
+ "pdf-images",
+ "pdf-objects",
+ "pdf-semantics",
+ "thiserror 2.0.21",
+ "vello_cpu",
+]
+
+[[package]]
 name = "pdf-semantics"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "chrono",
  "pdf-objects",
@@ -5398,7 +5532,7 @@ dependencies = [
 [[package]]
 name = "pdf-structure"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "libc",
  "pdf-crypt",
@@ -5413,7 +5547,7 @@ dependencies = [
 [[package]]
 name = "pdf-tokenizer"
 version = "0.2.2"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#9c03d0aaf21daba14e4f9d7bc7b851a93c100bd6"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
 dependencies = [
  "memchr",
  "thiserror 2.0.21",
@@ -5442,6 +5576,45 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "pdfs"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+dependencies = [
+ "ccitt",
+ "parking_lot",
+ "pdf-annots",
+ "pdf-color",
+ "pdf-content-streams",
+ "pdf-crypt",
+ "pdf-filters",
+ "pdf-fonts",
+ "pdf-forms",
+ "pdf-gfx",
+ "pdf-images",
+ "pdf-linearize",
+ "pdf-objects",
+ "pdf-raster",
+ "pdf-semantics",
+ "pdf-structure",
+ "pdf-tokenizer",
+ "pdfium-render",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "peniko"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "839c8299360d2e998bdb106dc0a6cd71dcc5f4df51df1b620361bf50e283cca6"
+dependencies = [
+ "bytemuck",
+ "color",
+ "kurbo",
+ "linebender_resource_handle",
+ "smallvec",
 ]
 
 [[package]]
@@ -6156,6 +6329,20 @@ dependencies = [
  "bytemuck",
  "font-types 0.12.7",
  "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
+dependencies = [
+ "bytemuck",
+ "foldhash",
+ "font-types 0.12.7",
+ "once_cell",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -6937,6 +7124,7 @@ dependencies = [
  "pdf-objects",
  "pdf-semantics",
  "pdf-structure",
+ "pdfs",
  "proc-macro2",
  "proptest",
  "quick-xml",
@@ -7087,13 +7275,10 @@ dependencies = [
  "image",
  "in-progress",
  "log",
- "parking_lot",
- "pdfium-render",
  "sheaf-doc",
  "sheaf-edit",
  "sheaf-image",
  "sheaf-util",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -7214,6 +7399,19 @@ checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
  "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.49.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -8244,6 +8442,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "956ae1e0d85bca567dee1dcf87fb1ca2e792792f66f87dced8381f99cd91156a"
 dependencies = [
  "piston-float",
+]
+
+[[package]]
+name = "vello_common"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "guillotiere",
+ "log",
+ "peniko",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "glifo",
+ "hashbrown 0.17.1",
+ "vello_common",
 ]
 
 [[package]]

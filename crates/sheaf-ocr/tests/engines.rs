@@ -14,7 +14,7 @@ use sheaf_image::raster::PixelFormat;
 use sheaf_ocr::{EngineKind, OcrConfig, OcrWord, build_engine};
 use sheaf_ocr::{InputKind, OcrImage};
 #[cfg(any(feature = "tesseract", feature = "oar"))]
-use sheaf_render::{Job, PageIndex, Renderer};
+use sheaf_render::{Job, PageIndex};
 
 /// A Letter page saying "Hello World 1234" in 24 pt Helvetica.
 #[cfg(any(feature = "tesseract", feature = "oar"))]

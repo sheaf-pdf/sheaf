@@ -9,13 +9,13 @@ publish = false
 sheaf-image.workspace = true
 # Rotation, PageSize and DestView.
 sheaf-edit.workspace = true
-pdfium-render.workspace = true
+# PDFium through the door (`sheaf_doc::pdf::render`): the family's adapter,
+# and the pdfium-render it binds PDFium with (M18 slice 25).
+sheaf-doc = { workspace = true, features = ["render"] }
 anyhow.workspace = true
-thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 futures.workspace = true
-parking_lot.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true

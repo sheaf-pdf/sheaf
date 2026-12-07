@@ -26,7 +26,7 @@ use sheaf_doc::{Annot, AnnotId, AnnotKind, Box2};
 use sheaf_edit::{FlattenSet, Rotation, WatermarkContent, Z};
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Job, PageIndex, Renderer};
+use sheaf_render::{Job, PageIndex};
 
 fn tempdir() -> PathBuf {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

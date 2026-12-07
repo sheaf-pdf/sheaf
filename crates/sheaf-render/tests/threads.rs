@@ -4,12 +4,15 @@
 //! on two threads at once leaves its parser broken for the rest of the
 //! process: most loads failed with `FormatError` (M10 slice 1's note).
 //! pdfium-render 0.9.4's `thread_safe` lock left some calls out (one of
-//! them in every load); sheaf-render's own lock, held across every use of
-//! PDFium, fixed it. pdfium-render 0.9.6 locks every call. With
-//! sheaf-render's lock made to exclude nothing, this test failed every run
-//! under 0.9.4 and passed ten runs of ten under 0.9.6 (M18 slice 26),
-//! which shows no failure, not that none is left; the lock stays, and its
-//! note says why.
+//! them in every load); one lock held across every use of PDFium fixed
+//! it: sheaf-render's own until M18 slice 25, and since then the PDF
+//! family's adapter's (`PdfiumBackend::lock`), which the adapter's calls
+//! and sheaf's own on PDFium both hold, and which this test now
+//! exercises. pdfium-render 0.9.6 locks every call. With sheaf-render's
+//! lock made to exclude nothing, this test failed every run under 0.9.4
+//! and passed ten runs of ten under 0.9.6 (M18 slice 26), which shows no
+//! failure, not that none is left; a lock across every use stays, and
+//! the note on `sheaf_render::pdfium::backend` says why.
 //!
 //! The documents are forms built in code, and some of the forms in Greg's
 //! corpus when it's there (see `sheaf_doc::forms::corpus`).
@@ -22,7 +25,6 @@ use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::forms::fixture::{self, Form};
 use sheaf_image::raster::PixelFormat;
 use sheaf_render::PageIndex;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
 
 const THREADS: usize = 8;

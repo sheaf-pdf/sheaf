@@ -253,7 +253,7 @@ use sheaf_ops::text::{Found, Text};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
 use sheaf_render::pool::{SCREEN_BYTES, SCREEN_ENGINES};
-use sheaf_render::{Budget, EnginePool, Job, PageIndex, Renderer};
+use sheaf_render::{Budget, EnginePool, Job, PageIndex};
 
 /// Every fixture's pages.
 const PAGES: u32 = 7000;

@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 use sheaf_doc::materialize::How;
 use sheaf_doc::pdf::Object;
+use sheaf_doc::pdf::test_crypt::{CipherKind, TestEncryption};
 use sheaf_doc::serialize::fixture::{
-    BOOKMARK, FIELD, FORM_SECRETS, PREFIX, USER, VALUE, edited, encrypted, form, in_clear,
+    BOOKMARK, FIELD, FORM_SECRETS, OWNER, PREFIX, USER, VALUE, edited, encrypted, form, in_clear,
     object_streams_encrypted, object_streams_of, rc4_40, rc4_aes_128_and_aes_256, written,
 };
 use sheaf_doc::store::BlobKind;
@@ -51,11 +52,11 @@ fn shown(bytes: &[u8], password: Option<&str>) -> Shown {
         .map(|c| c.ch)
         .collect();
     let (annots, fields) = {
-        let _pdfium = lock();
-        let pages = engine.doc.pages();
+        let _pdfium = backend().unwrap().lock();
+        let pages = engine.document().pages();
         let annots = pages.get(0).unwrap().annotations().len();
         let fields = engine
-            .doc
+            .document()
             .form()
             .map(|form| form.field_values(pages).into_iter().collect())
             .unwrap_or_default();
@@ -113,6 +114,49 @@ fn packed(bytes: &[u8]) -> bool {
     !object_streams_of(source(bytes).pdf()).is_empty()
 }
 
+/// What the password an engine is given does, in the order the family
+/// tries them (none, then the one given). A file whose user password is
+/// empty opens with none, so with its owner's and with a wrong one too,
+/// and shows the same each way. A file that needs its user's opens with
+/// it and with its owner's, showing the same, and is locked with none and
+/// with a wrong one.
+#[test]
+fn a_password_is_tried_after_none() {
+    let plain = form();
+    let ciphers = [
+        CipherKind::Rc4_40,
+        CipherKind::Rc4_128,
+        CipherKind::Aes128,
+        CipherKind::Aes256,
+    ];
+    for cipher in ciphers {
+        let needs_none = TestEncryption::new(cipher, "", OWNER);
+        for (bytes, kind) in encrypted(&plain, &needs_none, |_| {}).iter().zip(KINDS) {
+            let name = format!("{cipher:?}, {kind}, no user password");
+            assert!(!in_clear(bytes, VALUE.as_bytes()), "{name}");
+            let want = shown(bytes, None);
+            assert_eq!(want.fields, form_fields(), "{name}");
+            assert!(want.text.contains("Page 1"), "{name}: {want:?}");
+            for password in [OWNER, "wrong"] {
+                assert_eq!(shown(bytes, Some(password)), want, "{name}, {password}");
+            }
+        }
+        let needs_one = TestEncryption::new(cipher, USER, OWNER);
+        for (bytes, kind) in encrypted(&plain, &needs_one, |_| {}).iter().zip(KINDS) {
+            let name = format!("{cipher:?}, {kind}");
+            let want = shown(bytes, Some(USER));
+            assert_eq!(want.fields, form_fields(), "{name}");
+            assert_eq!(shown(bytes, Some(OWNER)), want, "{name}, the owner's");
+            for password in [None, Some("wrong")] {
+                let locked = PdfiumEngine::open_bytes(bytes.as_slice().into(), password)
+                    .err()
+                    .unwrap_or_else(|| panic!("{name}: opened with {password:?}"));
+                assert!(is_locked(&locked), "{name}, {password:?}: {locked:#}");
+            }
+        }
+    }
+}
+
 sheaf_doc::both_ways!(
     encrypted_files_reopen_in_pdfium_by_both_strategies,
     encrypted_files_reopen_in_pdfium_by_both_strategies_appended: reopen_in_pdfium
@@ -154,7 +198,7 @@ fn reopen_in_pdfium(how: How) {
             let refused = PdfiumEngine::open_bytes(bytes.as_slice().into(), None)
                 .err()
                 .expect("opened without the password");
-            assert!(OpenError::is_password(&refused), "{name}: {refused:#}");
+            assert!(is_locked(&refused), "{name}: {refused:#}");
             // What the same edit of the unencrypted file shows: the
             // turn, the note, the field and the bookmark.
             let want = shown(&how.write(&plain_edit), None);

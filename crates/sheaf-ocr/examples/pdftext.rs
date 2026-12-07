@@ -8,7 +8,6 @@ use std::path::Path;
 
 use sheaf_doc::{PageChars, Query};
 use sheaf_render::PageIndex;
-use sheaf_render::Renderer;
 use sheaf_render::pdfium::PdfiumEngine;
 
 fn main() -> anyhow::Result<()> {

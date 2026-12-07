@@ -36,7 +36,7 @@ use sheaf_ops::session::Session;
 use sheaf_ops::text::Text;
 use sheaf_ops::views::{ViewPages, Views};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, Job, OpenError, PageIndex, Renderer};
+use sheaf_render::{Budget, Job, PageIndex, is_refused};
 
 use common::Blind;
 
@@ -305,7 +305,7 @@ fn remove_blank_pages_works_on_a_source_pdfium_refuses() {
     let dir = scratch("refused");
     let bytes = revision_cut_out(mixed());
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let doc = opened(&dir, "refused.pdf", bytes);
     let all = found(&doc, None, BlankParams::default());
     assert_eq!(reasons(&all), MIXED);

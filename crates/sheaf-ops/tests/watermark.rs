@@ -27,8 +27,8 @@ use sheaf_doc::tx::fixture as fx;
 use sheaf_doc::{OcrWord, TextLayer};
 use sheaf_edit::{FontChoice, GridPos, Turn, WatermarkContent, WatermarkSpec, Z};
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{PageIndex, Renderer};
 
 /// A file of one Letter page for each of `contents`, each its content,
 /// Helvetica its `/F1`.

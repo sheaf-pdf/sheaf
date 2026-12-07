@@ -65,7 +65,7 @@ use sheaf_doc::{Actor, Box2, DocState, Document, EditError, OcrWord, PageId};
 use sheaf_edit::{BatesSpec, Z};
 use sheaf_ops::NoProgress;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
-use sheaf_render::{OpenError, PageIndex};
+use sheaf_render::{PageIndex, is_refused};
 
 /// Renders are this wide, as the spikes' were.
 const WIDTH: u32 = 1024;
@@ -409,9 +409,9 @@ fn engine_of(
     let src = &st.def(page).expect("a page").base.src;
     let over = matches!(view.engine, EngineKey::Base(_)) || src.base_sound();
     match PdfiumEngine::open_segments(r.segments, r.password.as_deref()) {
-        Err(e) if OpenError::is_refused(&e) && over && !src.base_refused() => {
+        Err(e) if is_refused(&e) && over && !src.base_refused() => {
             let base = PdfiumEngine::open_bytes(src.bytes().clone(), src.password());
-            if !base.is_err_and(|e| OpenError::is_refused(&e)) {
+            if !base.is_err_and(|e| is_refused(&e)) {
                 return Err(e.context("PDFium refuses the section over a base it reads"));
             }
             src.refuse_base();

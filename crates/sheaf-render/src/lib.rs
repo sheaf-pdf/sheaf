@@ -1,31 +1,34 @@
 //! Rasterization.
 //!
 //! Two layers:
-//! - [`Renderer`]: a synchronous engine interface. [`pdfium::PdfiumEngine`] is
-//!   the only implementation for now.
+//! - [`pdfium::PdfiumEngine`]: an engine, synchronous: one document open in
+//!   PDFium, its pages drawn and its text read.
 //! - [`EnginePool`]: one worker thread that owns every engine it's asked
 //!   for, opening each when a request first needs it and closing them by
 //!   its budgets (M10.5 §10.3), so the UI thread never blocks on PDFium.
 //!   Replies come back on `oneshot` channels the caller can `.await`.
 //!
-//! PDFium is process-global and not thread-safe, so every use of it holds one
-//! lock (`pdfium::lock`): the pool's worker and the threads that open an
-//! engine of their own (a print, an export) take turns, a call into an
-//! engine at a time. A scan for blank pages and Trim White's, like OCR,
-//! read pages through the pool.
+//! An engine is the PDF family's PDFium document (`pdfs`' adapter, through
+//! `sheaf_doc::pdf::render`): its pages are drawn through the family's
+//! trait for a document an engine opened (`RenderedDoc`), and its text
+//! and form asked of PDFium itself. PDFium is process-global and not
+//! thread-safe, so every use of it holds the adapter's one lock
+//! (`PdfiumBackend::lock`): the pool's worker and the threads that open
+//! an engine of their own (a print, an export) take turns. A scan for
+//! blank pages and Trim White's, like OCR, read pages through the pool.
 
 // Tests may use what clippy.toml bans (the lint ledger, M10.5 slice 19).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod pool;
 
-pub(crate) use pool::Segments;
 pub use pool::{Budget, EnginePool, Fallback, Opened, Opener, Owner, Req, Target, Walked};
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use sheaf_doc::pdf::render::BackendError;
 use sheaf_edit::{Box2, PageSize, Rotation};
 use sheaf_image::raster::{PixelFormat, Raster};
 
@@ -99,14 +102,16 @@ pub struct Draw {
 }
 
 impl Draw {
-    /// Everything: what [`Renderer::render`] draws.
+    /// Everything: what [`PdfiumEngine::render`](pdfium::PdfiumEngine::render)
+    /// draws.
     pub const ALL: Draw = Draw {
         annots: true,
         forms: true,
     };
 }
 
-/// One character the engine read on a page (see [`Renderer::page_chars`]).
+/// One character the engine read on a page (see
+/// [`PdfiumEngine::page_chars`](pdfium::PdfiumEngine::page_chars)).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EngineChar {
     pub ch: char,
@@ -119,7 +124,8 @@ pub struct EngineChar {
     pub angle: f32,
 }
 
-/// A page's characters, each with its box (see [`Renderer::page_chars`]).
+/// A page's characters, each with its box (see
+/// [`PdfiumEngine::page_chars`](pdfium::PdfiumEngine::page_chars)).
 pub type PageCharList = Vec<EngineChar>;
 
 /// What kind of form a document has, as PDFium tells (M10 proposal 19).
@@ -137,80 +143,60 @@ pub enum FormType {
     XfaFull,
 }
 
-/// Synchronous engine interface. Implementations may block.
-pub trait Renderer {
-    fn page_count(&self) -> u32;
-    /// The document's form, as the engine classes it.
-    fn form_type(&self) -> FormType;
-    fn page_size(&self, page: PageIndex) -> Result<PageSize>;
-    /// How many real characters of text the page has, by PDFium's own
-    /// count: glyphs the engine synthesizes (spaces, line breaks) and
-    /// whitespace don't count. What tests check sheaf_doc's
-    /// `PageChars::text_len`, which OCR's check and blank detection count
-    /// a page's text by, against.
-    fn page_text_len(&self, page: PageIndex) -> Result<usize>;
-    /// The page's text in reading order, as the engine extracts it.
-    fn page_text(&self, page: PageIndex) -> Result<String>;
-    /// The page's characters in the engine's order, each with its box in
-    /// PageSpace and the angle it's drawn at (see [`EngineChar`]). The
-    /// boxes are the engine's as it gives them, in the page's own space,
-    /// so neither the page's `/Rotate` nor its crop box moves them.
-    fn page_chars(&self, page: PageIndex) -> Result<PageCharList>;
-    /// Render a whole page scaled so its width is `target_width` device pixels.
-    fn render(&self, page: PageIndex, job: Job, format: PixelFormat) -> Result<Raster>;
+/// Whether `err`, anywhere in its chain, is an engine that didn't open
+/// for want of a password (the PDF family's [`BackendError::Locked`]):
+/// the file needs one, and none was given or the one given is wrong. A
+/// file whose user password is empty needs none, so it opens whatever
+/// password is given.
+pub fn is_locked(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|c| matches!(c.downcast_ref::<BackendError>(), Some(BackendError::Locked)))
+}
 
-    /// Render a whole page scaled so its width is `target_width` device pixels.
-    fn render_page(
-        &self,
-        page: PageIndex,
-        target_width: u32,
-        format: PixelFormat,
-    ) -> Result<Raster> {
-        self.render(
-            page,
-            Job::Page {
-                width: target_width,
-                rotation: Rotation::R0,
-            },
-            format,
-        )
+/// Whether `err`, anywhere in its chain, is the file refused whatever the
+/// password: PDFium's verdict on the file as it loaded it (the PDF
+/// family's [`BackendError::Refused`]: its format, a security handler it
+/// doesn't support, bytes that didn't read, or no reason), which the same
+/// bytes give again; or sheaf's own word that no engine is opened on it
+/// ([`refused`]). sheaf may still read the file (M10.5 slice 13: its pages
+/// are then drawn from sheaf's copy).
+pub fn is_refused(err: &anyhow::Error) -> bool {
+    err.chain().any(|c| {
+        c.is::<NotOpened>()
+            || matches!(
+                c.downcast_ref::<BackendError>(),
+                Some(BackendError::Refused { .. })
+            )
+    })
+}
+
+/// A refusal of sheaf's own, saying `why`: an engine's open that fails as
+/// PDFium's refusal of its file does ([`is_refused`]), so a request told
+/// of it reads its page from where else it is. No engine was asked, so it
+/// isn't the family's error, which is an engine's verdict on a file.
+pub fn refused(why: impl Into<String>) -> anyhow::Error {
+    NotOpened(why.into()).into()
+}
+
+/// An engine sheaf didn't ask to open, and why ([`refused`]).
+#[derive(Debug)]
+struct NotOpened(String);
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no engine was opened: {}", self.0)
     }
 }
 
-/// Why a file couldn't be opened, when the app can do something about it.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum OpenError {
-    /// The file is encrypted and the password given (if any) is wrong.
-    #[error("the file is password protected")]
-    Password,
-    /// PDFium can't read the file, whatever the password: a format,
-    /// security or file error from its load (named), which the same bytes
-    /// give again. sheaf may still read it (M10.5 slice 13: its pages are
-    /// then drawn from sheaf's copy).
-    #[error("PDFium can't read the file ({0})")]
-    Refused(String),
-}
-
-impl OpenError {
-    /// Is this error, anywhere in its chain, a password problem?
-    pub fn is_password(err: &anyhow::Error) -> bool {
-        err.chain()
-            .any(|c| matches!(c.downcast_ref::<OpenError>(), Some(OpenError::Password)))
-    }
-
-    /// Is this error, anywhere in its chain, PDFium refusing the file?
-    pub fn is_refused(err: &anyhow::Error) -> bool {
-        err.chain()
-            .any(|c| matches!(c.downcast_ref::<OpenError>(), Some(OpenError::Refused(_))))
-    }
-}
+impl std::error::Error for NotOpened {}
 
 pub mod pdfium {
     use super::*;
-    use parking_lot::{FairMutex, FairMutexGuard};
-    use pdfium_render::prelude::*;
+    use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
+    use sheaf_doc::pdf::render::pdfium::{PdfiumBackend, PdfiumDoc};
+    use sheaf_doc::pdf::render::raster::{self, Limits, RenderOpts, Viewport};
+    use sheaf_doc::pdf::render::{RenderedDoc, Segments};
     use std::ffi::OsString;
-    use std::mem::ManuallyDrop;
     use std::path::Path;
     use std::sync::OnceLock;
 
@@ -223,42 +209,11 @@ pub mod pdfium {
     #[cfg(test)]
     mod search_order;
 
-    /// Held across every use of PDFium, from a load to the document's
-    /// drop: a call into an engine, such as one page of a walk over the
-    /// whole document's page sizes. PDFium's parser keeps its depth in a
-    /// process global (`CPDF_SyntaxParser::s_CurrentRecursionDepth`) that
-    /// each object parse saves, adds one to and puts back, so parses on
-    /// two threads at once leave it too high. Once it nears its limit
-    /// (64), objects stop parsing, and every load after fails with
-    /// `FormatError`, from any thread (M10 slice 1's note).
-    ///
-    /// pdfium-render's `thread_safe` feature takes a lock of its own
-    /// around each call. In 0.9.4 that left 185 of the 467 functions it
-    /// bound unlocked, among them `FPDFDOC_InitFormFillEnvironment` (every
-    /// load makes it) and the page size, text and bitmap calls, and with
-    /// this lock made to exclude nothing `tests/threads.rs` failed every
-    /// run, under the 7881 library and the 8125 one (about 270 of its 288
-    /// uses, most with `FormatError`). 0.9.6 locks all 478, and with this
-    /// lock excluding nothing the same test passed ten runs of ten (M18
-    /// slice 26): that shows no failure, not that none is left. This lock
-    /// stays: it is fair where pdfium-render's (std's mutex) isn't, and it
-    /// is held across the many calls of one engine call, where
-    /// pdfium-render's is held for one.
-    ///
-    /// Fair: a thread that unlocks and locks again at once, as a walk or
-    /// a search does, goes behind the threads already waiting. (With
-    /// std's mutex it kept winning, and a page-size walk beside another
-    /// document's renders took minutes.) Not re-entrant: never call into
-    /// an engine, or lock again, while holding it.
-    fn lock() -> FairMutexGuard<'static, ()> {
-        static LOCK: FairMutex<()> = parking_lot::const_fair_mutex(());
-        LOCK.lock()
-    }
-
     /// `$PDFIUM_LIB_DIR`, where it is set and not empty: the one directory
     /// sheaf-render then takes libpdfium from ([`Search::Only`]). A test
-    /// that binds PDFium itself reads the variable here, so that it has
-    /// one reading.
+    /// that names the library sheaf binds (the build's tripwire) reads the
+    /// variable here, so that it has one reading; none binds a PDFium of
+    /// its own ([`backend`] is the process's one).
     pub fn lib_dir() -> Option<PathBuf> {
         chosen(std::env::var_os("PDFIUM_LIB_DIR"))
     }
@@ -307,9 +262,10 @@ pub mod pdfium {
     }
 
     /// Locate and bind libpdfium, in [`search`]'s order. pdfium-render
-    /// binds the API of the one build its feature names (the workspace's
-    /// Cargo.toml) and refuses a library that lacks a function of it, so a
-    /// library that doesn't bind is most often another build's.
+    /// binds the API of the one build its feature names (pdfs' manifest,
+    /// at the PDF family's pin) and refuses a library that lacks a
+    /// function of it, so a library that doesn't bind is most often
+    /// another build's.
     ///
     /// The first directory that holds a library decides: it binds, or
     /// nothing does. Only a directory with no library is passed over, so
@@ -368,65 +324,214 @@ pub mod pdfium {
         Ok(Pdfium::new(bindings))
     }
 
-    /// The process-wide PDFium instance. PDFium itself is a global library
-    /// (`FPDF_InitLibrary` once per process), so a `'static` handle is the
-    /// honest model and sidesteps the `PdfDocument<'a>` borrow. Use it
-    /// only under [`lock`].
-    fn pdfium() -> Result<&'static Pdfium> {
-        static CELL: OnceLock<std::result::Result<Pdfium, String>> = OnceLock::new();
-        match CELL.get_or_init(|| bind().map_err(|e| format!("{e:#}"))) {
-            Ok(p) => Ok(p),
+    /// The process's one PDFium, behind the PDF family's adapter: the
+    /// library `bind` finds, bound once (PDFium itself is a global
+    /// library, `FPDF_InitLibrary` once per process). An engine opens its
+    /// document through it and draws through the family's trait; sheaf's
+    /// own calls on PDFium (a document's text and form, a flatten, a save,
+    /// and tests that ask PDFium directly) go through
+    /// [`PdfiumBackend::pdfium`] and [`PdfiumDoc::document`].
+    ///
+    /// Every use of PDFium holds the adapter's one lock
+    /// ([`PdfiumBackend::lock`]), the adapter's own and sheaf's alike, from
+    /// a load or a page's load to the drop of what it gave. PDFium's parser
+    /// keeps its depth in a process global
+    /// (`CPDF_SyntaxParser::s_CurrentRecursionDepth`) that each object
+    /// parse saves, adds one to and puts back, so parses on two threads at
+    /// once leave it too high; once it nears its limit (64), objects stop
+    /// parsing, and every load after fails with `FormatError`, from any
+    /// thread (M10 slice 1's note). pdfium-render's `thread_safe` feature
+    /// locks each call alone, not a sequence of them (M18 slice 26). The
+    /// lock is fair: a thread that unlocks and locks again at once, as a
+    /// walk or a search does, goes behind the threads already waiting
+    /// (with std's mutex it kept winning, and a page-size walk beside
+    /// another document's renders took minutes). A thread that holds it
+    /// may take it again, so it may call into an engine while it does.
+    pub fn backend() -> Result<&'static PdfiumBackend> {
+        static CELL: OnceLock<std::result::Result<PdfiumBackend, String>> = OnceLock::new();
+        let bound =
+            CELL.get_or_init(|| bind().map(PdfiumBackend::new).map_err(|e| format!("{e:#}")));
+        match bound {
+            Ok(backend) => Ok(backend),
             Err(e) => anyhow::bail!("{e}"),
         }
     }
 
-    pub struct PdfiumEngine {
-        // Dropped under the lock, before `_bytes`: PDFium reads the buffer
-        // for as long as the document is open. A document read from
-        // segments holds them itself, in its reader.
-        doc: ManuallyDrop<PdfDocument<'static>>,
-        _bytes: Option<Arc<[u8]>>,
+    /// The bounds sheaf has PDFium draw under: PDFium's own, as far as the
+    /// family's go. PDFium makes a bitmap of any shape under 2 GiB, a
+    /// quarter of that in pixels; `pdf-raster` holds every engine's to
+    /// 65,535 pixels a side whatever these say, so a side past that is
+    /// refused where PDFium drew it (M18 slice 25). What else bounds a
+    /// render is the pool's budgets and each caller's sizes. The rest are
+    /// the family's defaults, which its PDFium adapter doesn't read.
+    const LIMITS: Limits = {
+        let mut limits = Limits::DEFAULT;
+        limits.max_width = 65_535;
+        limits.max_height = 65_535;
+        limits.max_pixmap_bytes = i32::MAX as usize;
+        limits.max_pixels = (i32::MAX / 4) as u64;
+        limits
+    };
+
+    /// What a page is drawn over for the view, RGBA: opaque white, as
+    /// PDFium cleared sheaf's bitmaps before the family's adapter
+    /// (`FPDFBitmap_FillRect`). Past a page's edge, a tile is white too.
+    const WHITE: [u8; 4] = [255; 4];
+
+    /// What a stamp's picture is drawn over, RGBA: white and clear, the
+    /// bytes a clear pixel of one has always held.
+    const CLEAR: [u8; 4] = [255, 255, 255, 0];
+
+    /// `rotation` as the family's viewports turn a page.
+    fn turned(rotation: Rotation) -> raster::Rotation {
+        raster::Rotation::from_degrees(rotation.degrees().into())
     }
 
-    impl Drop for PdfiumEngine {
-        fn drop(&mut self) {
-            let _pdfium = lock();
-            // SAFETY: `doc` is dropped here only, and not used after.
-            unsafe { ManuallyDrop::drop(&mut self.doc) }
-        }
+    /// A document open in PDFium: the family's ([`PdfiumDoc`]), its pages
+    /// drawn through the family's trait, and its text and form asked of
+    /// PDFium under the lock. Dropped, the family's document closes itself
+    /// under the lock.
+    pub struct PdfiumEngine {
+        doc: PdfiumDoc,
+        backend: &'static PdfiumBackend,
     }
 
     impl PdfiumEngine {
         /// Open a file already in memory, sharing the buffer: the document
         /// model keeps the same bytes, so saves read what PDFium shows.
         pub fn open_bytes(bytes: Arc<[u8]>, password: Option<&str>) -> Result<Self> {
-            // SAFETY: the slice points into `bytes`, which the engine owns
-            // and never changes, and `doc` (which borrows it) is dropped
-            // before it (in `drop`).
-            let slice: &'static [u8] =
-                unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) };
-            let _pdfium = lock();
-            let doc = loaded(pdfium()?.load_pdf_from_byte_slice(slice, password))?;
-            Ok(Self {
-                doc: ManuallyDrop::new(doc),
-                _bytes: Some(bytes),
-            })
+            Self::open_segments(vec![bytes], password)
         }
 
         /// Open a file read from `segments` one after another (M10.5
         /// §10.1): a source's bytes and a section after them, read where
         /// they are, with no copy of the file. The engine holds them.
+        ///
+        /// PDFium is asked with no password first, then with `password`,
+        /// the family's order. So a file that opens with none (it isn't
+        /// encrypted, or its user password is empty) is opened so,
+        /// whatever `password` is: its owner's, or a wrong one. And a file
+        /// that needs `password` is loaded twice, the first load failing.
         pub fn open_segments(segments: Vec<Arc<[u8]>>, password: Option<&str>) -> Result<Self> {
-            let reader = crate::Segments::new(segments);
-            let _pdfium = lock();
-            let doc = loaded(pdfium()?.load_pdf_from_reader(reader, password))?;
-            Ok(Self {
-                doc: ManuallyDrop::new(doc),
-                _bytes: None,
+            let backend = backend()?;
+            let source = Arc::new(Segments::new(segments));
+            let doc = loaded(backend.open_doc(source, password.as_slice()))?;
+            Ok(Self { doc, backend })
+        }
+
+        /// The PDFium document, for sheaf's own calls on it: each made,
+        /// and what it gives used and dropped, under the lock.
+        fn document(&self) -> &PdfDocument<'static> {
+            self.doc.document()
+        }
+
+        /// How many pages the document has.
+        pub fn page_count(&self) -> u32 {
+            self.doc.page_count() as u32
+        }
+
+        /// The document's form, as PDFium classes it.
+        pub fn form_type(&self) -> FormType {
+            let _pdfium = self.backend.lock();
+            match self.document().form().map(|f| f.form_type()) {
+                Some(PdfFormType::Acrobat) => FormType::AcroForm,
+                Some(PdfFormType::XfaForeground) => FormType::XfaForeground,
+                Some(PdfFormType::XfaFull) => FormType::XfaFull,
+                Some(PdfFormType::None) | None => FormType::None,
+            }
+        }
+
+        /// Page `page`'s size in points, as PDFium shows it (its `/Rotate`
+        /// applied).
+        pub fn page_size(&self, page: PageIndex) -> Result<PageSize> {
+            let _pdfium = self.backend.lock();
+            let r = self.document().pages().page_size(page.0 as i32)?;
+            Ok(PageSize {
+                width: r.width().value,
+                height: r.height().value,
             })
         }
 
-        /// Page `page` drawn as [`Renderer::render`] draws it, with only
+        /// How many real characters of text the page has, by PDFium's own
+        /// count: glyphs the engine synthesizes (spaces, line breaks) and
+        /// whitespace don't count. What tests check sheaf_doc's
+        /// `PageChars::text_len`, which OCR's check and blank detection
+        /// count a page's text by, against.
+        pub fn page_text_len(&self, page: PageIndex) -> Result<usize> {
+            let _pdfium = self.backend.lock();
+            let p = self.document().pages().get(page.0 as i32)?;
+            let text = p.text()?;
+            Ok(text
+                .chars()
+                .iter()
+                .filter(|c| !c.is_generated().unwrap_or(false))
+                .filter(|c| c.unicode_char().is_some_and(|ch| !ch.is_whitespace()))
+                .count())
+        }
+
+        /// The page's text in reading order, as the engine extracts it.
+        pub fn page_text(&self, page: PageIndex) -> Result<String> {
+            let _pdfium = self.backend.lock();
+            let p = self.document().pages().get(page.0 as i32)?;
+            Ok(p.text()?.all())
+        }
+
+        /// The page's characters in the engine's order, each with its box
+        /// in PageSpace and the angle it's drawn at (see [`EngineChar`]).
+        /// The boxes are the engine's as it gives them, in the page's own
+        /// space, so neither the page's `/Rotate` nor its crop box moves
+        /// them.
+        pub fn page_chars(&self, page: PageIndex) -> Result<PageCharList> {
+            let _pdfium = self.backend.lock();
+            let p = self.document().pages().get(page.0 as i32)?;
+            let text = p.text()?;
+            let mut out = Vec::new();
+            for c in text.chars().iter() {
+                let Some(ch) = c.unicode_char() else { continue };
+                // PDFium's boxes are in the page's user space: PageSpace.
+                let rect = if c.is_generated().unwrap_or(false) {
+                    None
+                } else {
+                    c.loose_bounds().ok().map(|b| Box2 {
+                        x: b.left().value,
+                        y: b.bottom().value,
+                        w: b.right().value - b.left().value,
+                        h: b.top().value - b.bottom().value,
+                    })
+                };
+                // PDFium's angle is `atan2(c, a)` of the character's
+                // matrix: clockwise, in y-up user space.
+                let angle = c.angle_degrees().map_or(0.0, |cw| (360.0 - cw) % 360.0);
+                out.push(EngineChar { ch, rect, angle });
+            }
+            Ok(out)
+        }
+
+        /// Page `page` drawn as `job` asks, with everything beside its
+        /// content ([`Draw::ALL`]).
+        pub fn render(&self, page: PageIndex, job: Job, format: PixelFormat) -> Result<Raster> {
+            self.render_with(page, job, format, Draw::ALL)
+        }
+
+        /// Page `page` drawn whole, unturned, `target_width` pixels wide:
+        /// [`render`](Self::render) of a [`Job::Page`].
+        pub fn render_page(
+            &self,
+            page: PageIndex,
+            target_width: u32,
+            format: PixelFormat,
+        ) -> Result<Raster> {
+            self.render(
+                page,
+                Job::Page {
+                    width: target_width,
+                    rotation: Rotation::R0,
+                },
+                format,
+            )
+        }
+
+        /// Page `page` drawn as [`render`](Self::render) draws it, with only
         /// what `draw` asks for beside its content.
         pub fn render_with(
             &self,
@@ -435,25 +540,11 @@ pub mod pdfium {
             format: PixelFormat,
             draw: Draw,
         ) -> Result<Raster> {
-            let _pdfium = lock();
-            let p = self.doc.pages().get(page.0 as i32)?;
-            // The page scaled to `full` and turned, and the part of it
-            // drawn: `size` at `origin`.
-            let (full, origin, size) = match job {
+            let tile = match job {
+                // The whole page, sized here: the tile of it that is all
+                // of it.
                 Job::Page { width, rotation } => {
-                    // Output dims are post-rotation; PDFium's size_x/size_y
-                    // are the rotated frame, so fixed size + rotate is
-                    // consistent.
-                    let shown = PageSize {
-                        width: p.width().value,
-                        height: p.height().value,
-                    }
-                    .rotated(rotation);
-                    let w = width.max(1);
-                    let h = ((w as f32) * shown.height / shown.width.max(1.0))
-                        .round()
-                        .max(1.0) as u32;
-                    ((w, h), (0, 0), (w, h))
+                    whole(self.sized(page, width, rotation)?, rotation)
                 }
                 Job::Tile {
                     page_width,
@@ -462,48 +553,18 @@ pub mod pdfium {
                     y,
                     w,
                     h,
-                    ..
-                } => (
-                    (page_width.max(1), page_height.max(1)),
-                    (x, y),
-                    (w.max(1), h.max(1)),
-                ),
+                    rotation,
+                } => Viewport::Tile {
+                    page_width: page_width.max(1),
+                    page_height: page_height.max(1),
+                    x,
+                    y,
+                    w: w.max(1),
+                    h: h.max(1),
+                    rotation: turned(rotation),
+                },
             };
-            let mut bmp = PdfBitmap::empty(size.0 as i32, size.1 as i32, PdfBitmapFormat::BGRA)?;
-            let cfg = PdfRenderConfig::new()
-                .set_format(PdfBitmapFormat::BGRA)
-                // pdfium-render asks PDFium for RGBA order by default;
-                // keep the bitmap's own BGRA.
-                .set_reverse_byte_order(false)
-                .render_annotations(draw.annots);
-            let cfg = match draw.forms {
-                // Scale the page to its full size but draw into a
-                // bitmap of the part's size, offset so only the part
-                // lands. Unlike a matrix render, this keeps form-field
-                // drawing (FPDF_FFLDraw) working.
-                true => cfg
-                    .set_fixed_size(full.0 as i32, full.1 as i32)
-                    .set_origin(-(origin.0 as i32), -(origin.1 as i32))
-                    .rotate(turn(job.rotation()), false)
-                    .render_form_data(true),
-                // A render with a matrix draws no widgets: one that places
-                // the page as the other does, pixel for pixel.
-                false => cfg
-                    .set_fixed_size(size.0 as i32, size.1 as i32)
-                    .render_form_data(false)
-                    .apply_matrix(placed(&p, full, origin, job.rotation()))?,
-            };
-            p.render_into_bitmap_with_config(&mut bmp, &cfg)?;
-            let data = match format {
-                PixelFormat::Bgra => bmp.as_raw_bytes(),
-                PixelFormat::Rgba => bmp.as_rgba_bytes(),
-            };
-            Ok(Raster {
-                width: bmp.width() as u32,
-                height: bmp.height() as u32,
-                format,
-                data,
-            })
+            self.drawn(page, tile, draw, WHITE, format)
         }
 
         /// Page `page` drawn as [`render_appearances`] draws it. It
@@ -511,39 +572,91 @@ pub mod pdfium {
         /// flattened from then on: for an engine of the caller's own, never
         /// one an [`EnginePool`] serves.
         pub fn render_appearances(&self, page: PageIndex, width: u32) -> Result<Raster> {
-            let _pdfium = lock();
-            appearances(&self.doc, page, width)
+            let _pdfium = self.backend.lock();
+            appearances(self.document(), page, width)
         }
 
         /// The document as PDFium writes it (`FPDF_SaveAsCopy`), as another
         /// tool built on PDFium would save it: what such a save keeps of
         /// what sheaf wrote.
         pub fn save_copy(&self) -> Result<Vec<u8>> {
-            let _pdfium = lock();
-            Ok(self.doc.save_to_bytes()?)
+            let _pdfium = self.backend.lock();
+            Ok(self.document().save_to_bytes()?)
         }
 
         /// A page `width` pixels wide, RGBA, transparent where nothing is
         /// drawn: a stamp's picture, to lay over another page.
         pub fn render_transparent(&self, page: PageIndex, width: u32) -> Result<Raster> {
-            let _pdfium = lock();
-            let p = self.doc.pages().get(page.0 as i32)?;
+            let size = self.sized(page, width, Rotation::R0)?;
+            let tile = whole(size, Rotation::R0);
+            self.drawn(page, tile, Draw::ALL, CLEAR, PixelFormat::Rgba)
+        }
+
+        /// Page `page`'s size in pixels `width` wide once turned by
+        /// `rotation`, as sheaf has always sized a whole page: PDFium's
+        /// size of it (as it shows, its `/Rotate` applied), turned, the
+        /// height scaled in `f32` and rounded, each side at least 1. A
+        /// width under a point scales as a point, so such a page comes out
+        /// `width` times its height in points high: past 65,535 at most
+        /// widths, where the family refuses it ([`LIMITS`]).
+        fn sized(&self, page: PageIndex, width: u32, rotation: Rotation) -> Result<(u32, u32)> {
+            let shown = self.page_size(page)?.rotated(rotation);
             let w = width.max(1);
-            let h = ((w as f32) * p.height().value / p.width().value.max(1.0))
+            let h = ((w as f32) * shown.height / shown.width.max(1.0))
                 .round()
                 .max(1.0) as u32;
-            let cfg = PdfRenderConfig::new()
-                .set_fixed_size(w as i32, h as i32)
-                .set_format(PdfBitmapFormat::BGRA)
-                .set_reverse_byte_order(false)
-                .set_clear_color(PdfColor::new(255, 255, 255, 0));
-            let bmp = p.render_with_config(&cfg)?;
+            Ok((w, h))
+        }
+
+        /// Page `page` drawn by the family's PDFium adapter through
+        /// `viewport`, with what `draw` asks beside its content, over
+        /// `background` (RGBA), in `format`. PDFium draws BGRA, as it
+        /// always has for sheaf, and RGBA is that with B and R swapped.
+        /// The other options are the family's defaults: no print quality
+        /// and every smoothing on, which set the PDFium flags pdfium-render
+        /// sets by default, as sheaf's own draws did.
+        fn drawn(
+            &self,
+            page: PageIndex,
+            viewport: Viewport,
+            draw: Draw,
+            background: [u8; 4],
+            format: PixelFormat,
+        ) -> Result<Raster> {
+            let mut opts = RenderOpts::with_viewport(viewport);
+            opts.background = Some(background);
+            opts.format = raster::PixelFormat::Bgra8;
+            opts.draw = raster::Draw::new(draw.annots, draw.forms);
+            opts.limits = LIMITS;
+            let (pixmap, _) = self.doc.render_page(page.0 as usize, &opts)?;
+            let (width, height) = (pixmap.width(), pixmap.height());
+            let mut data = pixmap.into_bytes();
+            if format == PixelFormat::Rgba {
+                for px in data.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                }
+            }
             Ok(Raster {
-                width: bmp.width() as u32,
-                height: bmp.height() as u32,
-                format: PixelFormat::Rgba,
-                data: bmp.as_rgba_bytes(),
+                width,
+                height,
+                format,
+                data,
             })
+        }
+    }
+
+    /// A whole page `size` pixels once turned by `rotation`, as a tile:
+    /// sheaf sizes a page itself, so every draw asks the family for a
+    /// tile.
+    fn whole((w, h): (u32, u32), rotation: Rotation) -> Viewport {
+        Viewport::Tile {
+            page_width: w,
+            page_height: h,
+            x: 0,
+            y: 0,
+            w,
+            h,
+            rotation: turned(rotation),
         }
     }
 
@@ -566,8 +679,9 @@ pub mod pdfium {
         page: PageIndex,
         width: u32,
     ) -> Result<Raster> {
-        let _pdfium = lock();
-        let doc = pdfium()?
+        let backend = backend()?;
+        let _pdfium = backend.lock();
+        let doc = (backend.pdfium())
             .load_pdf_from_byte_slice(bytes, password)
             .context("pdfium loading")?;
         appearances(&doc, page, width)
@@ -603,8 +717,9 @@ pub mod pdfium {
         password: Option<&str>,
         page: PageIndex,
     ) -> Result<String> {
-        let _pdfium = lock();
-        let doc = pdfium()?
+        let backend = backend()?;
+        let _pdfium = backend.lock();
+        let doc = (backend.pdfium())
             .load_pdf_from_byte_slice(bytes, password)
             .context("pdfium loading")?;
         Ok(flattened(&doc, page)?.text()?.all())
@@ -646,130 +761,15 @@ pub mod pdfium {
         Ok(p)
     }
 
-    /// A load's document, or why it failed: [`OpenError::Password`] for a
-    /// wrong password or none, [`OpenError::Refused`] for any other error
-    /// PDFium's load gives.
-    fn loaded<'a>(
-        doc: std::result::Result<PdfDocument<'a>, PdfiumError>,
-    ) -> Result<PdfDocument<'a>> {
-        match doc {
-            Ok(d) => Ok(d),
-            Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
-                Err(crate::OpenError::Password.into())
-            }
-            Err(PdfiumError::PdfiumLibraryInternalError(e)) => {
-                Err(crate::OpenError::Refused(format!("{e:?}")).into())
-            }
-            Err(e) => Err(e).context("pdfium loading"),
-        }
-    }
-
-    fn turn(rotation: Rotation) -> PdfPageRenderRotation {
-        match rotation {
-            Rotation::R0 => PdfPageRenderRotation::None,
-            Rotation::R90 => PdfPageRenderRotation::Degrees90,
-            Rotation::R180 => PdfPageRenderRotation::Degrees180,
-            Rotation::R270 => PdfPageRenderRotation::Degrees270,
-        }
-    }
-
-    /// The matrix that places page `p` as a render without a matrix does:
-    /// scaled to `full` pixels once turned by `rotation`, the part at
-    /// `origin` at the bitmap's corner. PDFium applies it to the page's
-    /// display space, the page as shown (its `/Rotate` applied) at a pixel
-    /// a point, y down.
-    fn placed(p: &PdfPage, full: (u32, u32), origin: (u32, u32), rotation: Rotation) -> PdfMatrix {
-        let (w, h) = (p.width().value, p.height().value);
-        let (turned_w, turned_h) = if rotation.is_quarter() {
-            (h, w)
-        } else {
-            (w, h)
-        };
-        let sx = full.0 as f32 / turned_w.max(1.0);
-        let sy = full.1 as f32 / turned_h.max(1.0);
-        let (ox, oy) = (origin.0 as f32, origin.1 as f32);
-        // x' = a x + c y + e, y' = b x + d y + f.
-        let [a, b, c, d, e, f] = match rotation {
-            Rotation::R0 => [sx, 0.0, 0.0, sy, -ox, -oy],
-            Rotation::R90 => [0.0, sy, -sx, 0.0, sx * h - ox, -oy],
-            Rotation::R180 => [-sx, 0.0, 0.0, -sy, sx * w - ox, sy * h - oy],
-            Rotation::R270 => [0.0, -sy, sx, 0.0, -ox, sy * w - oy],
-        };
-        PdfMatrix::new(a, b, c, d, e, f)
-    }
-
-    impl Renderer for PdfiumEngine {
-        fn page_count(&self) -> u32 {
-            let _pdfium = lock();
-            self.doc.pages().len() as u32
-        }
-
-        fn form_type(&self) -> FormType {
-            let _pdfium = lock();
-            match self.doc.form().map(|f| f.form_type()) {
-                Some(PdfFormType::Acrobat) => FormType::AcroForm,
-                Some(PdfFormType::XfaForeground) => FormType::XfaForeground,
-                Some(PdfFormType::XfaFull) => FormType::XfaFull,
-                Some(PdfFormType::None) | None => FormType::None,
-            }
-        }
-
-        fn page_size(&self, page: PageIndex) -> Result<PageSize> {
-            let _pdfium = lock();
-            let r = self.doc.pages().page_size(page.0 as i32)?;
-            Ok(PageSize {
-                width: r.width().value,
-                height: r.height().value,
-            })
-        }
-
-        fn page_text_len(&self, page: PageIndex) -> Result<usize> {
-            let _pdfium = lock();
-            let p = self.doc.pages().get(page.0 as i32)?;
-            let text = p.text()?;
-            Ok(text
-                .chars()
-                .iter()
-                .filter(|c| !c.is_generated().unwrap_or(false))
-                .filter(|c| c.unicode_char().is_some_and(|ch| !ch.is_whitespace()))
-                .count())
-        }
-
-        fn page_chars(&self, page: PageIndex) -> Result<PageCharList> {
-            let _pdfium = lock();
-            let p = self.doc.pages().get(page.0 as i32)?;
-            let text = p.text()?;
-            let mut out = Vec::new();
-            for c in text.chars().iter() {
-                let Some(ch) = c.unicode_char() else { continue };
-                // PDFium's boxes are in the page's user space: PageSpace.
-                let rect = if c.is_generated().unwrap_or(false) {
-                    None
-                } else {
-                    c.loose_bounds().ok().map(|b| Box2 {
-                        x: b.left().value,
-                        y: b.bottom().value,
-                        w: b.right().value - b.left().value,
-                        h: b.top().value - b.bottom().value,
-                    })
-                };
-                // PDFium's angle is `atan2(c, a)` of the character's
-                // matrix: clockwise, in y-up user space.
-                let angle = c.angle_degrees().map_or(0.0, |cw| (360.0 - cw) % 360.0);
-                out.push(EngineChar { ch, rect, angle });
-            }
-            Ok(out)
-        }
-
-        fn page_text(&self, page: PageIndex) -> Result<String> {
-            let _pdfium = lock();
-            let p = self.doc.pages().get(page.0 as i32)?;
-            Ok(p.text()?.all())
-        }
-
-        fn render(&self, page: PageIndex, job: Job, format: PixelFormat) -> Result<Raster> {
-            self.render_with(page, job, format, Draw::ALL)
-        }
+    /// An open's document, or why it failed: no password that opens it
+    /// ([`BackendError::Locked`]: [`is_locked`]) and the file refused
+    /// ([`BackendError::Refused`]: [`is_refused`]) as the PDF family says
+    /// them; any other failure, the adapter's own, with what it was doing.
+    fn loaded(doc: std::result::Result<PdfiumDoc, BackendError>) -> Result<PdfiumDoc> {
+        doc.map_err(|err| match err {
+            BackendError::Locked | BackendError::Refused { .. } => err.into(),
+            err => anyhow::Error::new(err).context("pdfium loading"),
+        })
     }
 }
 
@@ -787,4 +787,33 @@ pub struct Rendered {
     pub request: RenderRequest,
     pub raster: Raster,
     pub render_time: std::time::Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use sheaf_doc::pdf::render::Refusal;
+
+    use super::*;
+
+    /// A refusal of sheaf's own is told as PDFium's is, under whatever it's
+    /// wrapped in, in its own words, and isn't the family's error (no
+    /// engine was asked); a locked file and any other failure are neither.
+    #[test]
+    fn a_refusal_of_sheafs_own_is_told_as_one_and_isnt_the_familys() {
+        let own = refused("its source was refused since the page's view").context("an overlay");
+        assert!(is_refused(&own) && !is_locked(&own));
+        assert!(own.chain().all(|c| !c.is::<BackendError>()));
+        assert_eq!(
+            format!("{own:#}"),
+            "an overlay: no engine was opened: its source was refused since the page's view"
+        );
+
+        let no_header = std::io::Error::other("no header");
+        let engines = anyhow::Error::new(BackendError::refused(Refusal::Format, no_header));
+        assert!(is_refused(&engines.context("an engine")));
+        let locked = anyhow::Error::new(BackendError::Locked);
+        assert!(is_locked(&locked) && !is_refused(&locked));
+        let other = anyhow::anyhow!("a closed engine");
+        assert!(!is_refused(&other) && !is_locked(&other));
+    }
 }

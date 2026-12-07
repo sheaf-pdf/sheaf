@@ -43,7 +43,7 @@ use sheaf_doc::{
 use sheaf_edit::{Margins, Rotation};
 use sheaf_ops::text::{Found, Text};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, OpenError, PageIndex, Renderer};
+use sheaf_render::{Budget, PageIndex, is_refused};
 
 use common::{file, opened, ready, views, written};
 
@@ -277,7 +277,7 @@ fn chars_come_from_each_page_s_realization() {
 fn a_refused_source_s_text_comes_from_its_groups() {
     let bytes = revision_cut_out(file(3, XrefKind::Table));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
-    assert!(OpenError::is_refused(&refused.expect("PDFium refuses it")));
+    assert!(is_refused(&refused.expect("PDFium refuses it")));
     let mut d = opened(bytes, "refused.pdf", None);
     let [p0, p1, p2] = [0, 1, 2].map(|i| d.page(i).unwrap());
     let header = fx::set_header(fx::header("Draft"), Some(&[p1]));
