@@ -106,9 +106,7 @@ fn build(
         count: pages.len(),
     });
     let kids = if height <= 1 {
-        for pos in first..first + pages.len() {
-            shape.leaf[pos] = me;
-        }
+        shape.leaf[first..first + pages.len()].fill(me);
         pages.iter().map(|&p| Kid::Page(p)).collect()
     } else {
         let under = FANOUT.pow(height - 1);

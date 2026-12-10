@@ -16,8 +16,8 @@ app's infrastructure), are in
 
 | Crate | What it is | Verdict |
 |---|---|---|
-| **gpui** (Zed) | The UI framework sheaf uses, at Zed commit `f126950` by way of gpui-pre | Stay on it. Since 2026-10-17, no patches against Zed and no fork: Zed takes little beyond bug fixes, so a patch would be ours to rebase forever. Send bug fixes upstream as PRs. |
-| **gpui-pre** | Longbridge's weekly crates.io snapshot of Zed's gpui: near-verbatim, its few packaging edits marked `Modified for gpui-pre` | **Adopted 2026-10-17**, pinned exactly (`=0.3.14`, zed@`f126950`). With no patches of our own, it does the snapshotting for us; we review and bump it deliberately. |
+| **gpui** (Zed) | The UI framework sheaf uses, at Zed commit `344bcda` by way of gpui-pre | Stay on it. Since 2026-10-17, no patches against Zed and no fork: Zed takes little beyond bug fixes, so a patch would be ours to rebase forever. Send bug fixes upstream as PRs. |
+| **gpui-pre** | Longbridge's weekly crates.io snapshot of Zed's gpui: near-verbatim, its few packaging edits marked `Modified for gpui-pre` | **Adopted 2026-10-17**, pinned exactly (`=0.3.16`, zed@`344bcda`). With no patches of our own, it does the snapshotting for us; we review and bump it deliberately. |
 | **gpui-ce** | Community fork moving away from Zed (Parley text system, animation) | Watch it. Re-check around 2027-04. |
 | **gpui-kit** (formerly gpui-component) | Longbridge's component library: 75+ components, AccessKit | **Don't adopt; borrow selectively.** Spike measured and documented in [../gpui-kit-eval.md](../gpui-kit-eval.md). |
 | **gpui-pdf** | A small PDF *viewer* component on hayro, split out of the Zorite app | **Don't adopt; borrow** `forms.rs` (MIT) when forms work starts. |
@@ -58,9 +58,9 @@ app's infrastructure), are in
 - Longbridge (huacnlee) publishes a **near-verbatim** snapshot of Zed main to
   crates.io about weekly, renamed `gpui-pre-*` (19 crates, one-to-one with
   Zed's). About 137k downloads in its first month.
-- Its edits to Zed's sources are marked `// Modified for gpui-pre`. At 0.3.14
-  there are four, the same as at 0.3.10 and 0.3.11, and every other source
-  file of the crates sheaf builds matches zed@`f126950`:
+- Its edits to Zed's sources are marked `// Modified for gpui-pre`. At 0.3.16
+  there are five, the four of 0.3.10 to 0.3.14 and one new, and every other
+  source file of the crates sheaf builds matches zed@`344bcda`:
   - `actions!` derives `$crate::Action` instead of `gpui::Action`.
   - Every proc-macro entry point in gpui-pre-macros passes its output through
     `gpui_pre_facade_paths::rewrite` ("Injected by gpui-kit's
@@ -75,6 +75,10 @@ app's infrastructure), are in
     `default_queue` from the device descriptor, and `wgpu_renderer.rs`
     calls `is_srgb()` for the git rev's `has_srgb_suffix()` (the same test
     in 30.0.1).
+  - Since 0.3.16, GPUI builds against AccessKit 0.25 where Zed has 0.24:
+    `window.rs` and `window/a11y.rs` name the tree's root `TreeInfo` (0.24's
+    `Tree`). The behavior that differs is in the AccessKit crates
+    ([below](#gpui-pre)).
 
   None of them changes sheaf today. Adding gpui-kit as a dependency
   ([below](#gpui-kit)) would turn on the macro path rewrite in each crate
@@ -83,7 +87,7 @@ app's infrastructure), are in
 - It can't carry patches. Its 0.3.9 release is exactly the Zed commit sheaf
   had pinned, which made the switch free.
 - **sheaf uses it since 2026-10-17** (`gpui = { package = "gpui-pre",
-  version = "=0.3.14" }` since 2026-11-27; 0.3.11 from 2026-11-06, 0.3.10 from 2026-10-27, 0.3.9
+  version = "=0.3.16" }` since 2026-12-10; 0.3.14 from 2026-11-27, 0.3.11 from 2026-11-06, 0.3.10 from 2026-10-27, 0.3.9
   before), because sheaf
   keeps no patches against Zed. It
   doesn't follow semver; bumping the exact pin is a deliberate review with a
@@ -121,6 +125,24 @@ app's infrastructure), are in
   timed from receipt, glyph mark offsets in the cosmic-text layout, an
   empty content mask kept empty when snapped to device pixels, and on
   Windows the clipboard's line endings normalized.
+- **The 0.3.16 bump** (2026-12-10; zed@`344bcda`, 60 commits in the GPUI
+  crates past 0.3.14; 0.3.15, zed@`a36d485`, was skipped) needed one
+  source change: window creation is asynchronous (Zed #66285).
+  `open_window` gives a task, and GPUI makes the window on a later turn of
+  the event loop, so a window asked for isn't in `cx.windows()` until then.
+  sheaf's `open_workspace` returns that task, and a list of the windows
+  still coming (by file) keeps the cascade, quitting with the last window,
+  and one view per file right when two launches hand over the same file in
+  one turn. Zed moved to Rust 1.100 (#67115), and sheaf with it. GPUI's
+  `resvg` and `usvg` went to 0.49 (an SVG filter crash, #67423), and sheaf's
+  two uses of them with it; usvg 0.49 reads `.svgz` only with its `svgz`
+  feature, which GPUI turns on. taffy went to 0.16 (#67771). The rest:
+  sprite atlas leaks for images and animations fixed (#67659), layout nodes
+  and measured layouts kept between frames (#67222, #67223), a panic on
+  out-of-memory surface configuration (#67655), GL without storage buffers
+  falling back to textures (#67323), X11 file drops placed right under
+  display scaling (#66866), grapheme clusters kept whole when text is
+  truncated (#66282), the desktop font scale read on Linux (#66828).
 - Switching to it is free at build time (measured in the gpui-kit spike: clean
   release build 210 s → 211 s, binary unchanged, startup unchanged).
 - The cost is the lock-in. Every crate built on gpui-pre (gpui-kit, gpui-pdf)
@@ -129,7 +151,7 @@ app's infrastructure), are in
   `gpui-pre-*` crates at that version and `[patch.crates-io]`-ing them, and
   redoing it on every upgrade.
 - Its published manifests take crates.io releases where Zed builds from git.
-  At 0.3.14 as at 0.3.10 and 0.3.11, each compared with the source at Zed's rev:
+  At 0.3.16 as since 0.3.10, each compared with the source at Zed's rev:
   - `zed-font-kit`: same source, but asks for `dirs` 5 where Zed's rev has
     6, which brings `dirs-sys` 0.4, `redox_users` 0.4 and a `windows-sys`
     0.48 tree into the lockfile. dirs' Linux code is the same in 5 and 6,
@@ -141,17 +163,25 @@ app's infrastructure), are in
     so sheaf patches it (next bullet).
   - `zed-scap` and `wasm_thread`: not built for sheaf.
   - `wgpu` (since 0.3.10): Zed builds gfx-rs/wgpu from git (`3b3506e`,
-    since 0.3.11 `cddb2f5`) for gfx-rs/wgpu#10230, a Vulkan panic on
-    surface teardown ("Trying to destroy a SwapchainAcquireSemaphore that
-    is still in use by a SurfaceTexture") that 29.0.4 and 30.0.1 both
-    have; `cddb2f5` adds #10348, a WebGL resize fix sheaf doesn't need.
-    30.0.2 (2026-11-12) doesn't have #10230 either (it is under
-    "Unreleased" in wgpu's changelog), and sheaf's lock stays at 30.0.1. gpui-pre publishes
-    against 30.0.1 and adapts gpui-pre-wgpu to it, so a patch to Zed's rev
-    wouldn't build. **Not patched:** sheaf ships 30.0.1 without the fix, as
-    it shipped 29.0.4. gpui-pre asks for `^30.0.1`, so a 30.x release with
-    the fix arrives with `cargo update -p wgpu`; check wgpu's releases on
-    each bump.
+    since 0.3.11 `cddb2f5`, since 0.3.16 `40f4aac`) for gfx-rs/wgpu#10230,
+    a Vulkan panic on surface teardown ("Trying to destroy a
+    SwapchainAcquireSemaphore that is still in use by a SurfaceTexture")
+    that 29.0.4 and 30.0.1 both have; `cddb2f5` adds #10348, a WebGL resize
+    fix sheaf doesn't need, and `40f4aac` #10507, WebGPU's premultiplied
+    alpha. 30.0.2 (2026-11-12) doesn't have #10230; 31.0.0 (2026-12-04)
+    does, but it is a major release and gpui-pre-wgpu's sources are
+    adapted to 30.0.1, so sheaf's lock stays at 30.0.1. A patch to Zed's
+    rev wouldn't build either. **Not patched:** sheaf ships 30.0.1 without
+    the fix, as it shipped 29.0.4. gpui-pre asks for `^30.0.1`, so a 30.x
+    release with the fix would arrive with `cargo update -p wgpu`, and a
+    gpui-pre on wgpu 31 brings it; check wgpu's releases on each bump.
+  - AccessKit (since 0.3.16): Zed's manifest and lock have `accesskit` 0.24
+    (`accesskit_unix` 0.22, the AT-SPI bridge on Linux; `accesskit_macos`
+    0.26, `accesskit_windows` 0.34); gpui-pre's manifests ask for 0.25
+    (`accesskit_unix` 0.24, `_macos` 0.27, `_windows` 0.35) and edit GPUI
+    to match, which brings `phf` 0.14 too. **Not patched:** gpui-pre's
+    sources need 0.25, so Zed's 0.24 won't build. Screen readers see
+    sheaf's windows through AccessKit 0.25's bridges, not those Zed ships.
 - **Patched to parity: `xim-ctext`.** The crates.io `zed-xim` resolves
   `xim-ctext` 0.3.0 (2022), not Zed's fork of it at xim-rs `16f35a2` (the
   rev in Zed's `crates/gpui_linux/Cargo.toml`). zed-xim offers the input
@@ -170,22 +200,25 @@ app's infrastructure), are in
   decoding (and also handles `ESC ( B` after a GB2312 part, which the fork
   doesn't), so once a zed-xim release depends on it, a bug fix Zed could
   take, the patch can go.
-- **Patched to parity: `taffy`** (since 0.3.10). Zed's `Cargo.toml` pins
-  `taffy = "=0.15.0"`; gpui-pre's manifest asks for `0.15.0`, which
-  resolves 0.15.1 (released 2026-10-25). 0.15.1 changes
-  about 500 lines of layout: relative offsets in block and float layout,
-  container baselines, grid and flexbox details. sheaf's `[patch.crates-io]`
-  takes taffy's `v0.15.0` tag, whose sources are the crates.io 0.15.0
-  release's. Zed's other `=` pins in sheaf's lock (the objc2 crates)
-  resolve as Zed's; gpui-pre relaxes hot reload's dioxus and subsecond
-  pins too, but that feature is off.
+- **Locked to parity: `taffy`** (patched from 0.3.10 to 0.3.14). Zed's
+  `Cargo.toml` pinned `taffy = "=0.15.0"`; gpui-pre's manifest asked for
+  `0.15.0`, which resolved 0.15.1 (released 2026-10-25), about 500 lines of
+  other layout (relative offsets in block and float layout, container
+  baselines, grid and flexbox details), so sheaf's `[patch.crates-io]` took
+  taffy's `v0.15.0` tag. Since 0.3.16 Zed pins `=0.16.1` and gpui-pre asks
+  for `0.16.1`, which resolves 0.16.1, the newest release: the patch went,
+  and sheaf's lock holds 0.16.1. A taffy 0.16.2 would come in with a
+  `cargo update`, so that needs the same review. Zed's other `=` pins in
+  sheaf's lock (the objc2 crates) resolve as Zed's; gpui-pre relaxes hot
+  reload's dioxus and subsecond pins too, but that feature is off.
 - **Locked to parity: `icu_segmenter`** (since 0.3.11). GPUI wraps text
   with it since Zed #64624; Zed's `Cargo.toml` asks for `2.3.0` and Zed's
   lock has 2.3.0. A crate new to sheaf's lock resolves its newest release,
   2.4.0, whose line, word, grapheme and sentence break data and line-break
   code all differ from 2.3.0's, and which takes the rest of the icu family
   (`url` uses it, through `idna`) to 2.4. sheaf's lock holds 2.3.0
-  instead, so the icu family stays where it was.
+  instead, so the icu family stays where it was. Zed's lock still has 2.3.0
+  at 0.3.16.
 
 ### gpui-ce
 

@@ -23,8 +23,9 @@ wasmtime-wasi = { version = "49.0.4", default-features = false, features = ["p2"
 wasmtime-wasi-http = { version = "49.0.4", default-features = false, features = ["p2", "default-send-request"] }
 http = "1"
 http-body-util = "0.1"
-# Checks plugin icons parse; the version GPUI draws them with.
-usvg = { version = "0.46", default-features = false }
+# Checks plugin icons parse: the version GPUI draws them with, and as it
+# does, .svgz included (usvg 0.49 decompresses it only with `svgz`).
+usvg = { version = "0.49", default-features = false, features = ["svgz"] }
 
 [dev-dependencies]
 env_logger.workspace = true

@@ -124,7 +124,7 @@ Decided 2026-10-17.
 
 Not a workspace member: it would share `workspace.package` (its version is
 independent), the root `Cargo.lock` and `[patch.crates-io]`, and it would
-build under `rust-toolchain.toml`'s pinned 1.98.0, so a break on the older
+build under `rust-toolchain.toml`'s pinned toolchain, so a break on the older
 stable toolchains users `cargo install` with would go unseen. It would also
 wait on the GPUI and Tesseract CI matrix.
 

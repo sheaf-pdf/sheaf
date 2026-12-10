@@ -82,12 +82,12 @@ mod untitled;
 mod watermark_dialog;
 mod workspace;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, point,
-    prelude::*, px, size,
+    App, Bounds, KeyBinding, Task, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions,
+    actions, point, prelude::*, px, size,
 };
 use gpui_platform::application;
 
@@ -727,43 +727,96 @@ fn main() {
             },
             cli.menu,
             cx,
-        )
-        .expect("open window");
+        );
+        let others: Vec<_> = windows
+            .map(|path| {
+                let mut launch = Launch::file(path);
+                launch.timing = cli.timing;
+                launch.launched = launched;
+                launch.password = password.clone();
+                open_workspace(launch, None, cx)
+            })
+            .collect();
         let script = cli.script.take();
-        let scripted = script.is_some();
-        if let Some(path) = script {
-            script::start(path, first, cx);
-        }
-        for path in windows {
-            let mut launch = Launch::file(path);
-            launch.timing = cli.timing;
-            launch.launched = launched;
-            launch.password = password.clone();
-            open_workspace(launch, None, cx).expect("open window");
-        }
-        // What a crash left of documents no file held yet, but not over a
-        // script's window, whose keys a prompt would take.
-        if !scripted {
-            workspace::offer_untitled_recoveries(first, cx);
-        }
-        // No windows means nothing to do (macOS keeps apps alive without
-        // windows, but sheaf has no dock-menu life yet).
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                instance::quit(cx);
+        cx.spawn(async move |cx| {
+            let first = first.await.expect("open window");
+            match script {
+                Some(path) => cx.update(|cx| script::start(path, first, cx)),
+                // What a crash left of documents no file held yet, but not
+                // over a script's window, whose keys a prompt would take.
+                None => cx.update(|cx| workspace::offer_untitled_recoveries(first, cx)),
+            }
+            for other in others {
+                other.await.expect("open window");
             }
         })
         .detach();
+        cx.on_window_closed(|cx, _| quit_if_windowless(cx)).detach();
         cx.activate(true);
     });
 }
 
-/// Every window gets an independent workspace and the same close protection.
+/// The windows asked for and not made yet, by the file each will show
+/// (`None` for an empty one). GPUI makes a window on a later turn of the
+/// event loop than the one that asks for it (gpui-pre 0.3.16, Zed #66285),
+/// and until then it isn't in `cx.windows()`: what counts or looks for
+/// windows looks here too.
+#[derive(Default)]
+struct Opening(Vec<Option<PathBuf>>);
+
+impl gpui::Global for Opening {}
+
+/// Whether a window asked for and not made yet will show `path`, so a file
+/// handed over twice in one turn of the event loop still gets one view.
+pub(crate) fn is_opening(path: &Path, cx: &App) -> bool {
+    cx.try_global::<Opening>()
+        .is_some_and(|o| o.0.iter().flatten().any(|p| workspace::same_file(p, path)))
+}
+
+/// No window and none coming means nothing to do, so sheaf quits (macOS
+/// keeps apps alive without windows, but sheaf has no dock-menu life yet).
+pub(crate) fn quit_if_windowless(cx: &mut App) {
+    let coming = cx.try_global::<Opening>().is_some_and(|o| !o.0.is_empty());
+    if cx.windows().is_empty() && !coming {
+        instance::quit(cx);
+    }
+}
+
+/// The windows there are, made or still coming.
+fn windows_made_or_coming(cx: &App) -> usize {
+    cx.windows().len() + cx.try_global::<Opening>().map_or(0, |o| o.0.len())
+}
+
+/// `cx.open_window`, the window counted as coming, for the file at `path`,
+/// until GPUI has made it ([`Opening`]). The task gives its handle then.
+/// Detach or await it: dropping it cancels the window and leaves it counted.
+fn open_counted<V: 'static + Render>(
+    path: Option<PathBuf>,
+    options: WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V> + 'static,
+    cx: &mut App,
+) -> Task<anyhow::Result<WindowHandle<V>>> {
+    cx.default_global::<Opening>().0.push(path.clone());
+    let open = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let opened = open.await;
+        cx.update(|cx| {
+            let coming = &mut cx.default_global::<Opening>().0;
+            if let Some(i) = coming.iter().position(|p| *p == path) {
+                coming.remove(i);
+            }
+        });
+        opened
+    })
+}
+
+/// Every window gets an independent workspace and the same close protection,
+/// once GPUI has made it ([`open_counted`]).
 fn open_workspace(
     launch: Launch,
     menu: Option<char>,
     cx: &mut App,
-) -> anyhow::Result<gpui::WindowHandle<Workspace>> {
+) -> Task<anyhow::Result<WindowHandle<Workspace>>> {
     let window_bounds = state::get(cx)
         .window
         .as_ref()
@@ -771,16 +824,18 @@ fn open_workspace(
         .unwrap_or_else(|| {
             WindowBounds::Windowed(Bounds::centered(None, size(px(1200.0), px(850.0)), cx))
         });
-    // Cascade so a new window doesn't sit exactly on top of the last one.
+    // Cascade so a new window doesn't sit exactly on top of the last one,
+    // made or still coming.
     let window_bounds = match window_bounds {
         WindowBounds::Windowed(mut b) => {
-            let step = px(24.0 * cx.windows().len() as f32);
+            let step = px(24.0 * windows_made_or_coming(cx) as f32);
             b.origin += point(step, step);
             WindowBounds::Windowed(b)
         }
         other => other,
     };
-    cx.open_window(
+    open_counted(
+        launch.path.clone(),
         WindowOptions {
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
@@ -818,6 +873,7 @@ fn open_workspace(
             });
             ws
         },
+        cx,
     )
 }
 
@@ -861,6 +917,68 @@ fn window_paths(paths: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
         return vec![None];
     }
     unique.into_iter().map(Some).collect()
+}
+
+/// GPUI makes a window on a later turn of the event loop (gpui-pre 0.3.16,
+/// Zed #66285); what sheaf counts and looks for meanwhile.
+#[cfg(all(test, target_os = "linux"))]
+mod opening_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    fn blank(cx: &mut App, path: Option<&str>) -> Task<anyhow::Result<WindowHandle<Blank>>> {
+        let options = WindowOptions::default();
+        open_counted(
+            path.map(PathBuf::from),
+            options,
+            |_, cx| cx.new(|_| Blank),
+            cx,
+        )
+    }
+
+    #[test]
+    fn a_window_asked_for_counts_as_coming_until_gpui_makes_it() {
+        let ran = Arc::new(AtomicBool::new(false));
+        gpui_platform::headless().run({
+            let ran = ran.clone();
+            move |cx| {
+                let a = blank(cx, Some("a.pdf"));
+                let empty = blank(cx, None);
+                // Not made yet: counted, and found by its file.
+                assert!(cx.windows().is_empty());
+                assert_eq!(windows_made_or_coming(cx), 2);
+                assert!(is_opening(Path::new("a.pdf"), cx));
+                assert!(!is_opening(Path::new("b.pdf"), cx));
+                cx.spawn(async move |cx| {
+                    a.await.expect("open a");
+                    empty.await.expect("open the empty one");
+                    cx.update(|cx| {
+                        // Made: in `cx.windows()` and nothing coming.
+                        assert_eq!(cx.windows().len(), 2);
+                        assert_eq!(windows_made_or_coming(cx), 2);
+                        assert!(!is_opening(Path::new("a.pdf"), cx));
+                        ran.store(true, Ordering::Relaxed);
+                        cx.quit();
+                    });
+                })
+                .detach();
+            }
+        });
+        assert!(ran.load(Ordering::Relaxed));
+    }
 }
 
 #[cfg(test)]

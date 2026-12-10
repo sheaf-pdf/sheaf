@@ -57,7 +57,7 @@ unicode-segmentation.workspace = true
 
 [dev-dependencies]
 # examples/gen_icons.rs only; both are already in the tree via GPUI.
-resvg = { version = "0.46", default-features = false }
+resvg = { version = "0.49", default-features = false }
 image = { workspace = true, features = ["ico"] }
 # Forms built in code (M10).
 sheaf-doc = { workspace = true, features = ["fixtures"] }
