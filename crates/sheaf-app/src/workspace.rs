@@ -2075,9 +2075,14 @@ impl Workspace {
     }
 
     pub(crate) fn new_window(path: Option<PathBuf>, cx: &mut App) {
-        if let Err(e) = crate::open_workspace(Launch::file(path), None, cx) {
-            log::error!("opening window: {e:#}");
-        }
+        let open = crate::open_workspace(Launch::file(path), None, cx);
+        cx.spawn(async move |cx| {
+            if let Err(e) = open.await {
+                log::error!("opening window: {e:#}");
+                cx.update(crate::quit_if_windowless);
+            }
+        })
+        .detach();
     }
 
     fn prompt_open(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -3252,18 +3257,45 @@ fn show_made(
     cx: &mut App,
 ) {
     let empty = origin.read(cx).is_ok_and(|ws| ws.doc.is_none());
-    let window = match empty {
-        true => Ok(origin),
-        false => crate::open_workspace(Launch::file(None), None, cx),
-    };
-    let shown = window.and_then(|handle| {
+    show_in(
+        empty.then_some(origin),
+        "showing the combined file",
+        move |ws, window, cx| ws.adopt(path, session, notice, window, cx),
+        cx,
+    );
+}
+
+/// `show` run in `empty`, or with none, in a new window once GPUI has made
+/// it; the window comes forward. `what` says in the log what failed.
+fn show_in(
+    empty: Option<WindowHandle<Workspace>>,
+    what: &'static str,
+    show: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+    cx: &mut App,
+) {
+    let show = move |handle: WindowHandle<Workspace>, cx: &mut App| {
         handle.update(cx, |ws, window, cx| {
-            ws.adopt(path, session, notice, window, cx);
+            show(ws, window, cx);
             window.activate_window();
         })
-    });
-    if let Err(e) = shown {
-        log::error!("showing the combined file: {e:#}");
+    };
+    let Some(handle) = empty else {
+        let open = crate::open_workspace(Launch::file(None), None, cx);
+        cx.spawn(async move |cx| {
+            let shown = match open.await {
+                Ok(handle) => cx.update(|cx| show(handle, cx)),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = shown {
+                log::error!("{what}: {e:#}");
+                cx.update(crate::quit_if_windowless);
+            }
+        })
+        .detach();
+        return;
+    };
+    if let Err(e) = show(handle, cx) {
+        log::error!("{what}: {e:#}");
     }
 }
 
@@ -3278,19 +3310,12 @@ fn show_untitled_scan(
 ) {
     let untitled = crate::untitled::for_scan(&files);
     let empty = origin.read(cx).is_ok_and(|ws| ws.doc.is_none());
-    let window = match empty {
-        true => Ok(origin),
-        false => crate::open_workspace(Launch::file(None), None, cx),
-    };
-    let shown = window.and_then(|handle| {
-        handle.update(cx, |ws, window, cx| {
-            ws.scan_untitled(untitled, files, opts, window, cx);
-            window.activate_window();
-        })
-    });
-    if let Err(e) = shown {
-        log::error!("showing the scan: {e:#}");
-    }
+    show_in(
+        empty.then_some(origin),
+        "showing the scan",
+        move |ws, window, cx| ws.scan_untitled(untitled, files, opts, window, cx),
+        cx,
+    );
 }
 
 /// What a crash left of documents no file held yet (M5 proposal 2),
@@ -3347,25 +3372,18 @@ pub(crate) fn offered(dir: &Path, owns: bool) -> Vec<sheaf_doc::recovery::Untitl
 /// The untitled document `rec` recovers, shown in an empty window, or else
 /// in a window of its own.
 fn show_recovered(rec: sheaf_doc::recovery::Untitled, cx: &mut App) {
-    let window = match find_empty(cx) {
-        Some(handle) => Ok(handle),
-        None => crate::open_workspace(Launch::file(None), None, cx),
-    };
-    let shown = window.and_then(|handle| {
-        handle.update(cx, |ws, window, cx| {
-            ws.recovered_untitled(rec, window, cx);
-            window.activate_window();
-        })
-    });
-    if let Err(e) = shown {
-        log::error!("showing the recovered scan: {e:#}");
-    }
+    show_in(
+        find_empty(cx),
+        "showing the recovered scan",
+        move |ws, window, cx| ws.recovered_untitled(rec, window, cx),
+        cx,
+    );
 }
 
-/// Whether a window shows the file at `path`: what one view of a file
-/// keeps to (see [`open_paths`]).
+/// Whether a window shows the file at `path`, or will once GPUI has made
+/// it: what one view of a file keeps to (see [`open_paths`]).
 pub(crate) fn is_open(path: &Path, cx: &App) -> bool {
-    find_open(path, cx).is_some()
+    find_open(path, cx).is_some() || crate::is_opening(path, cx)
 }
 
 /// Files another launch handed over, or Finder opened: as File > Open, one
@@ -3396,6 +3414,10 @@ pub fn open_from_launch(paths: Vec<PathBuf>, cx: &mut App) {
     for path in crate::window_paths(paths).into_iter().flatten() {
         if let Some(handle) = find_open(&path, cx) {
             activate(handle, cx);
+        } else if crate::is_opening(&path, cx) {
+            // Handed over again before GPUI made its window (instance.rs
+            // opens every request waiting in one turn of the event loop):
+            // that window comes forward on its own.
         } else if let Some(handle) = find_empty(cx) {
             handle
                 .update(cx, |ws, window, cx| {

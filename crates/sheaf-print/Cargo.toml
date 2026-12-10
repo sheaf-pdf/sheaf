@@ -6,11 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
-sheaf-image.workspace = true
 anyhow.workspace = true
 log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+sheaf-image.workspace = true
 sheaf-edit.workspace = true
 sheaf-render.workspace = true
 windows = { version = "0.61", features = [

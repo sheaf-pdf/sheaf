@@ -232,7 +232,7 @@ impl MenuBar {
 
     fn enabled(&self, action: &dyn Action, window: &Window, cx: &App) -> bool {
         match &self.restore {
-            Some(prev) => window.is_action_available_in(action, prev),
+            Some(prev) => window.is_action_available_in(action, prev, cx),
             None => window.is_action_available(action, cx),
         }
     }

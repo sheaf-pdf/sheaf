@@ -234,15 +234,17 @@ deliberate review (once a milestone or so):
    for `xim-ctext` the xim-rs rev in Zed's `crates/gpui_linux/Cargo.toml`.
    Published crates can't carry Zed's patches, so sheaf repeats them; drop
    any that cargo warns are not used. If Zed now needs a newer Rust (its
-   `rust-toolchain.toml`), move ours with it.
+   `rust-toolchain.toml`), move ours with it (at 0.3.16, 1.98 → 1.100).
 5. Read the `Cargo.lock` diff. Besides the `gpui-pre-*` versions, expect
    only what Zed's `Cargo.toml` moved between the two revs (at 0.3.10, wgpu
    29 → 30 and taffy 0.13 → 0.15; at 0.3.11, `icu_segmenter` new and
    `metal` gone; at 0.3.14, `lyon` and its tessellation crates gone for
    `lyon_path` and `tiny-skia-path`, and Zed's `async-task` patch moved
-   from its fork to upstream's main) and what gpui-pre's published manifests resolve
+   from its fork to upstream's main; at 0.3.16, taffy 0.15 → 0.16, `resvg`
+   and `usvg` 0.46 → 0.49, `jiff` new, and `gpui-pre-collections` and the
+   ztracing crates gone, `gpui-pre-d3d11` new) and what gpui-pre's published manifests resolve
    differently from Zed's build; explain anything else. Those differences
-   come in three kinds:
+   come in four kinds:
    - crates gpui-pre takes from crates.io where Zed builds from git
      (`zed-font-kit`, `zed-xim`, `zed-scap`, `wasm_thread`, and since 0.3.10
      `wgpu`), with their own dependencies (`xim-parser`, and `dirs` 5 where
@@ -257,14 +259,21 @@ deliberate review (once a milestone or so):
      Zed's lock. To lock Zed's version, add it to a member's
      `[dependencies]` with an `=` pin, build, then drop the line: the lock
      keeps it.
+   - crates gpui-pre takes newer than Zed and edits GPUI's sources to
+     match: at 0.3.16 AccessKit 0.25 where Zed has 0.24. Zed's version
+     won't build those sources, so these can't be patched back; say in the
+     `Cargo.toml` comment what differs.
 
    Diff each against the source Zed builds, and wherever the code differs
    in behavior add a `[patch.crates-io]` to Zed's rev or tag, as for
-   `xim-ctext` and `taffy`. Where gpui-pre's own edits need the crates.io
+   `xim-ctext` (and for taffy until 0.3.16). Where gpui-pre's own edits need the crates.io
    release, a patch to Zed's rev won't build (gpui-pre-wgpu is adapted to
    wgpu 30.0.1); say in the `Cargo.toml` comment what the release lacks.
    [Prior art](prior-art/rust-ecosystem.md#gpui-pre) has what each
-   differed in last time.
+   differed in last time. sheaf's own uses of GPUI's crates (`resvg` in
+   sheaf-app's dev-dependencies, `usvg` in sheaf-plugin) move with GPUI's
+   versions and features, or the lock holds two copies and a plugin's icon
+   is checked by another parser than the one that draws it.
 6. Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
    warnings` and `cargo test --workspace`, then a UI smoke test: open a
    corpus PDF with `--timing --selftest-save out.pdf` and with
