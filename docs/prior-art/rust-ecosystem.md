@@ -16,8 +16,8 @@ app's infrastructure), are in
 
 | Crate | What it is | Verdict |
 |---|---|---|
-| **gpui** (Zed) | The UI framework sheaf uses, at Zed commit `344bcda` by way of gpui-pre | Stay on it. Since 2026-10-17, no patches against Zed and no fork: Zed takes little beyond bug fixes, so a patch would be ours to rebase forever. Send bug fixes upstream as PRs. |
-| **gpui-pre** | Longbridge's weekly crates.io snapshot of Zed's gpui: near-verbatim, its few packaging edits marked `Modified for gpui-pre` | **Adopted 2026-10-17**, pinned exactly (`=0.3.16`, zed@`344bcda`). With no patches of our own, it does the snapshotting for us; we review and bump it deliberately. |
+| **gpui** (Zed) | The UI framework sheaf uses: its own crates.io releases since 2026-12-11 (`=0.3.0`, zed@`344bcda` plus eight commits) | Stay on it. Since 2026-10-17, no patches against it and no fork: Zed takes little beyond bug fixes, so a patch would be ours to rebase forever. Send bug fixes upstream as PRs, now to zed-industries/gpui. |
+| **gpui-pre** | Longbridge's weekly crates.io snapshot of Zed's gpui: near-verbatim, its few packaging edits marked `Modified for gpui-pre` | **Adopted 2026-10-17, left 2026-12-11** at `=0.3.16` (zed@`344bcda`) for GPUI's own releases: Zed's tree no longer has GPUI to snapshot. |
 | **gpui-ce** | Community fork moving away from Zed (Parley text system, animation) | Watch it. Re-check around 2027-04. |
 | **gpui-kit** (formerly gpui-component) | Longbridge's component library: 75+ components, AccessKit | **Don't adopt; borrow selectively.** Spike measured and documented in [../gpui-kit-eval.md](../gpui-kit-eval.md). |
 | **gpui-pdf** | A small PDF *viewer* component on hayro, split out of the Zorite app | **Don't adopt; borrow** `forms.rs` (MIT) when forms work starts. |
@@ -51,9 +51,78 @@ app's infrastructure), are in
   one snapshot; bug fixes we need go to Zed as PRs and reach sheaf with a
   later snapshot. This replaces the 2026-10-13 plan: a git dependency on the
   pinned Zed commit, with fixes carried on a `sheaf/gpui` branch of a
-  `zed-industries/zed` fork, rebased once per milestone.
+  `zed-industries/zed` fork, rebased once per milestone. **Since
+  2026-12-11** sheaf takes GPUI's own releases instead of gpui-pre (next),
+  with the same rule: no patches against GPUI.
+
+### gpui's own releases
+
+- Zed moved GPUI out of its tree into
+  [zed-industries/gpui](https://github.com/zed-industries/gpui) on
+  2026-12-09 (Zed #68052). Its crates' history came along, and Zed now
+  builds GPUI from that repository by git rev. 0.3.0 went to crates.io the
+  same day, published by Zed's pipeline: `gpui`, `gpui_platform`,
+  `gpui-macros`, the platform backends renamed `gpui_platform_linux`,
+  `_macos`, `_windows`, `_web`, `_ios` and `_apple`, the renderers
+  `gpui_renderer_wgpu` and `gpui_renderer_d3d11`, and the helpers
+  (`gpui_scheduler`, `gpui_util`, `gpui_sum_tree`, `gpui_refineable`,
+  `gpui_http_client`, `gpui_shared_string`), each pinning the others with
+  `=`.
+- It is pre-1.0 and says so: a release can break, and it publishes no
+  `rust-version` and tracks the latest stable Rust. Every change an
+  application could notice gets a line in `RELEASE_NOTES.md` (a breaking
+  one with how to migrate), whose **Unreleased** section is the next
+  release. No release cadence is promised.
+- Its own workspace builds with no `[patch]`: the fixes in Zed's forks are
+  "Optional Dependency Patches" in its README, for an application to take
+  or leave. Its `Cargo.lock` is what its CI tests.
+- **sheaf uses it since 2026-12-11** (`gpui = { version = "=0.3.0" }`, and
+  `gpui_platform` beside it), in place of gpui-pre: Zed's tree no longer
+  has GPUI for gpui-pre to snapshot, and 0.3.0 was nearly the commit sheaf
+  had. Of the README's patches sheaf takes `calloop` and `khronos-egl`
+  (Linux) and `windows-capture` (screen capture, off).
+- **The switch to 0.3.0** (zed@`344bcda`, which sheaf had through gpui-pre
+  0.3.16, plus eight Zed commits to 2026-12-09 and about 30 of the new
+  repository's own, nearly all packaging, CI and docs) needed no source
+  changes in sheaf and one test change:
+  - Zed's commits: wgpu and Naga from their 31.0.1 releases in place of
+    Zed's git wgpu (#67966). 31.0.1 has gfx-rs/wgpu#10230, the Vulkan
+    surface-teardown panic fix sheaf shipped without on 29.0.4 and 30.0.1.
+    A glyph cache per window (#67917). Caps on images read from files
+    (128 MiB) and URLs (32 MiB, 60 s; #68008); sheaf hands GPUI decoded
+    images, so none applies. On Wayland the input method's active preedit
+    segment is highlighted and the cursor moves to it (#67417), and
+    compositor-assigned layer-shell sizes are kept (#61368); on macOS an
+    input method's composition ends on a mouse down (#67975), and on Windows
+    Arabic combining marks are placed right (#67972).
+  - The repository's: the crate renames above (#284), macro output that
+    names gpui by absolute path (#286), and the `ZED_*` environment
+    variables GPUI reads renamed `GPUI_*` (#28); sheaf sets and documents
+    none of them.
+  - The lock: AccessKit back to 0.24 (`accesskit_unix` 0.22), as Zed
+    builds, where gpui-pre's edits needed 0.25; GPUI's main has 0.25 for
+    its next release (#336). `zed-xim` 0.3.0 depends on `zed-xim-ctext`
+    0.3.0, whose source is that of Zed's xim-rs fork at `16f35a2` file for
+    file, so sheaf's `xim-ctext` patch went and the X11 input-method panics
+    it fixed stay fixed. `zed-font-kit` 0.3.0 asks for `dirs` 6, so the
+    `windows-sys` 0.48 tree went. async-task 4.8.0 (2026-12-03) has the
+    waker identity fix (smol-rs/async-task#108) that Zed's patch took from
+    upstream's main, so that patch went; so did Zed's async-process patch
+    (adopting a child process by PID on macOS, for Zed), which isn't among
+    the README's. icu_segmenter and its family moved to GPUI's locked 2.4.0
+    (other line-break data than 2.3.0's). The Linux backend brings `ashpd`
+    0.14 and `oo7` 0.7 on `zbus` 6, beside the AccessKit bridge's `zbus` 5,
+    as GPUI's own lock has.
+  - async-task 4.8.0 also frees a detached task that nothing can wake,
+    where 4.7 leaked it and everything it held. One sheaf-app test kept a
+    view alive that way; it holds it with `mem::forget` now. Nothing else
+    in sheaf does.
 
 ### gpui-pre
+
+- **History:** sheaf took GPUI from gpui-pre from 2026-10-17 to 2026-12-11
+  ([above](#gpuis-own-releases)). What follows is as of its last bump,
+  0.3.16.
 
 - Longbridge (huacnlee) publishes a **near-verbatim** snapshot of Zed main to
   crates.io about weekly, renamed `gpui-pre-*` (19 crates, one-to-one with
