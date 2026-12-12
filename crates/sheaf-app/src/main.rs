@@ -758,7 +758,7 @@ fn main() {
 
 /// The windows asked for and not made yet, by the file each will show
 /// (`None` for an empty one). GPUI makes a window on a later turn of the
-/// event loop than the one that asks for it (gpui-pre 0.3.16, Zed #66285),
+/// event loop than the one that asks for it (since Zed #66285),
 /// and until then it isn't in `cx.windows()`: what counts or looks for
 /// windows looks here too.
 #[derive(Default)]
@@ -919,8 +919,8 @@ fn window_paths(paths: Vec<PathBuf>) -> Vec<Option<PathBuf>> {
     unique.into_iter().map(Some).collect()
 }
 
-/// GPUI makes a window on a later turn of the event loop (gpui-pre 0.3.16,
-/// Zed #66285); what sheaf counts and looks for meanwhile.
+/// GPUI makes a window on a later turn of the event loop (since Zed
+/// #66285); what sheaf counts and looks for meanwhile.
 #[cfg(all(test, target_os = "linux"))]
 mod opening_tests {
     use super::*;

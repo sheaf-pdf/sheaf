@@ -235,7 +235,7 @@ boundaries:
     #!/usr/bin/env bash
     set -euo pipefail
     bad=$(cargo tree -p sheaf-image -e normal --prefix none | awk '{print $1}' | sort -u \
-      | grep -E '^(lopdf|pdf-.*|pdfs|pdfium-render|gpui-pre|tesseract|oar-ocr|ort|sheaf-(doc|render|ocr|ops|ui|app|plugin|print))$' || true)
+      | grep -E '^(lopdf|pdf-.*|pdfs|pdfium-render|gpui.*|tesseract|oar-ocr|ort|sheaf-(doc|render|ocr|ops|ui|app|plugin|print))$' || true)
     [ -z "$bad" ] || { echo "sheaf-image depends on: $bad"; exit 1; }
     deps=$(cargo tree -p sheaf-util -e normal --prefix none | awk '{print $1}' | sort -u | xargs)
     [ "$deps" = "sheaf-util twox-hash" ] || { echo "sheaf-util depends on: $deps"; exit 1; }

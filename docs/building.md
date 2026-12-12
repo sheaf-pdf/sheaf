@@ -204,77 +204,56 @@ build from a Developer PowerShell (or with `VSINSTALLDIR` set) so it uses
 the NMake generator.
 
 The toolchain is pinned in `rust-toolchain.toml`. It has to be new enough
-for the pinned GPUI snapshot: gpui-pre publishes no `rust-version`, so Zed's
-own `rust-toolchain.toml` at the snapshot's commit is the guide.
+for the pinned GPUI release: GPUI publishes no `rust-version` and tracks the
+latest stable Rust, so the gpui repository's own `rust-toolchain.toml` at the
+release's tag is the guide.
 
 ## Updating GPUI
 
-GPUI comes from [gpui-pre](https://crates.io/crates/gpui-pre): Longbridge's
-weekly crates.io snapshot of Zed main, its crates renamed `gpui-pre-*`. The
-sources are Zed's at the snapshot's commit plus a few packaging edits marked
-`Modified for gpui-pre`. sheaf keeps no patches against Zed and lets
-gpui-pre do the snapshotting. gpui-pre doesn't follow semver, so the root
-`Cargo.toml` pins one snapshot exactly, and moving to a newer one is a
-deliberate review (once a milestone or so):
+GPUI comes from its own crates.io releases, published from
+[zed-industries/gpui](https://github.com/zed-industries/gpui) since Zed
+moved it out of its tree in December 2026 (Zed builds it from there too).
+`gpui` and `gpui_platform` share a version, and the family's crates pin one
+another with `=`, so the root `Cargo.toml` pins that version exactly. GPUI
+is pre-1.0: a minor release can break, so moving to a newer one is a
+deliberate review. (Before 0.3.0 sheaf took GPUI from gpui-pre, a weekly
+crates.io snapshot of Zed's tree: [prior art](prior-art/rust-ecosystem.md#gpui-pre).)
 
-1. Find the newest version and the Zed commit it snapshots. Inside this
-   workspace `cargo info gpui-pre` describes the locked version and shows
-   the newest only as "(latest X)"; `cargo info gpui-pre@X` then ends its
-   description "snapshot of zed@<rev>" (the full rev is `zed-rev` under
-   `[package.metadata.gpui-pre]` in its `Cargo.toml`).
-2. Bump both exact pins (`gpui-pre` and `gpui-pre-platform` share a
-   version) and the rev in the comment above them.
-3. Read gpui-pre's own edits: `rg -l 'Modified for gpui-pre'
-   ~/.cargo/registry/src/*/gpui-pre*-<new>/` (after a `cargo fetch`), and
-   read each one that is new or changed. They are where gpui-pre's code
-   departs from Zed's, and they're written for gpui-kit; keep the list in
-   the `Cargo.toml` comment current.
-4. Keep `[patch.crates-io]` in step with Zed at that rev: the
-   `[patch.crates-io]` of Zed's `Cargo.toml` for the crates GPUI uses, and
-   for `xim-ctext` the xim-rs rev in Zed's `crates/gpui_linux/Cargo.toml`.
-   Published crates can't carry Zed's patches, so sheaf repeats them; drop
-   any that cargo warns are not used. If Zed now needs a newer Rust (its
-   `rust-toolchain.toml`), move ours with it (at 0.3.16, 1.98 → 1.100).
-5. Read the `Cargo.lock` diff. Besides the `gpui-pre-*` versions, expect
-   only what Zed's `Cargo.toml` moved between the two revs (at 0.3.10, wgpu
-   29 → 30 and taffy 0.13 → 0.15; at 0.3.11, `icu_segmenter` new and
-   `metal` gone; at 0.3.14, `lyon` and its tessellation crates gone for
-   `lyon_path` and `tiny-skia-path`, and Zed's `async-task` patch moved
-   from its fork to upstream's main; at 0.3.16, taffy 0.15 → 0.16, `resvg`
-   and `usvg` 0.46 → 0.49, `jiff` new, and `gpui-pre-collections` and the
-   ztracing crates gone, `gpui-pre-d3d11` new) and what gpui-pre's published manifests resolve
-   differently from Zed's build; explain anything else. Those differences
-   come in four kinds:
-   - crates gpui-pre takes from crates.io where Zed builds from git
-     (`zed-font-kit`, `zed-xim`, `zed-scap`, `wasm_thread`, and since 0.3.10
-     `wgpu`), with their own dependencies (`xim-parser`, and `dirs` 5 where
-     Zed has 6);
-   - exact pins (`=`) in Zed's `Cargo.toml` that gpui-pre's manifests don't
-     keep: at 0.3.10 taffy's `=0.15.0` became `0.15.0`, which resolves
-     0.15.1. Compare each `=` pin with the version locked;
-   - crates new in Zed's `Cargo.toml`, which cargo locks at their newest
-     release where Zed's `Cargo.lock` has the one Zed tested: at 0.3.11
-     `icu_segmenter` 2.4.0 (other line-break data, and the rest of the icu
-     family up with it) where Zed has 2.3.0. Compare each new crate with
-     Zed's lock. To lock Zed's version, add it to a member's
-     `[dependencies]` with an `=` pin, build, then drop the line: the lock
-     keeps it.
-   - crates gpui-pre takes newer than Zed and edits GPUI's sources to
-     match: at 0.3.16 AccessKit 0.25 where Zed has 0.24. Zed's version
-     won't build those sources, so these can't be patched back; say in the
-     `Cargo.toml` comment what differs.
-
-   Diff each against the source Zed builds, and wherever the code differs
-   in behavior add a `[patch.crates-io]` to Zed's rev or tag, as for
-   `xim-ctext` (and for taffy until 0.3.16). Where gpui-pre's own edits need the crates.io
-   release, a patch to Zed's rev won't build (gpui-pre-wgpu is adapted to
-   wgpu 30.0.1); say in the `Cargo.toml` comment what the release lacks.
-   [Prior art](prior-art/rust-ecosystem.md#gpui-pre) has what each
-   differed in last time. sheaf's own uses of GPUI's crates (`resvg` in
-   sheaf-app's dev-dependencies, `usvg` in sheaf-plugin) move with GPUI's
-   versions and features, or the lock holds two copies and a plugin's icon
-   is checked by another parser than the one that draws it.
-6. Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
+1. Find the newest release: inside this workspace `cargo info gpui`
+   describes the locked version and shows the newest as "(latest X)". Read
+   its notes: the [releases](https://github.com/zed-industries/gpui/releases),
+   or the version's section of the repository's `RELEASE_NOTES.md`, whose
+   **Unreleased** section says what the next release will bring. Breaking
+   changes there say how to migrate.
+2. Bump both exact pins (`gpui` and `gpui_platform`) and what the comment
+   above them says the release is. If the repository's
+   `rust-toolchain.toml` at the release's tag names a newer Rust, move ours
+   with it (at 0.3.16, 1.98 → 1.100).
+3. Keep `[patch.crates-io]` in step with the "Optional Dependency Patches"
+   of the repository's README at the tag. A published crate can't carry
+   patches, so GPUI's own workspace builds without them and leaves them to
+   the application; Zed builds with them. sheaf takes those its platforms
+   build (at 0.3.0 `calloop` and `khronos-egl` on Linux, `windows-capture`
+   with screen capture) and drops any that the README drops or cargo warns
+   are not used.
+4. Read the `Cargo.lock` diff beside the repository's `Cargo.lock` at the
+   tag: those are the versions GPUI's CI tests. Besides the GPUI crates,
+   expect what GPUI's manifests moved, and explain anything else. GPUI's
+   manifests pin few crates with `=` (taffy, its layout, is one), so cargo
+   can resolve another release of a crate than the one GPUI locks: a crate
+   new to sheaf's lock resolves its newest release, and an existing one
+   stays where sheaf's lock had it. Compare each crate GPUI depends on with
+   GPUI's lock, and where the two differ in behavior take GPUI's version
+   (`cargo update -p <crate> --precise <version>`, or with `-p` for each
+   member of a family that moves together, such as icu's): at 0.3.0
+   `icu_segmenter`, GPUI's line breaking, and its family at 2.4.0.
+   sheaf's own uses of GPUI's crates (`resvg` in sheaf-app's
+   dev-dependencies, `usvg` in sheaf-plugin) move with GPUI's versions and
+   features, or the lock holds two copies and a plugin's icon is checked by
+   another parser than the one that draws it.
+   [Prior art](prior-art/rust-ecosystem.md#gpuis-own-releases) has what
+   each bump changed.
+5. Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
    warnings` and `cargo test --workspace`, then a UI smoke test: open a
    corpus PDF with `--timing --selftest-save out.pdf` and with
    `--selftest-annot out.pdf` (a `--script` ending in `{"quit": true}`

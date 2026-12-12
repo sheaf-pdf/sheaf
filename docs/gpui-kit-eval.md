@@ -362,7 +362,10 @@ patches" below and the conflict with the fork strategy under *Recommendation* no
 still does: the exact-version lock (sheaf's gpui-pre bumps would wait on kit releases), the build
 cost and the glue. gpui-pre is also near-verbatim rather than unmodified: its edits are marked
 `Modified for gpui-pre`, and one of them rewrites gpui paths in macro output for crates that depend
-on gpui-kit ([prior art](prior-art/rust-ecosystem.md#gpui-pre)).
+on gpui-kit ([prior art](prior-art/rust-ecosystem.md#gpui-pre)). **Since 2026-12-11** sheaf takes
+GPUI's own crates.io releases (`gpui` `=0.3.0`) instead ([prior
+art](prior-art/rust-ecosystem.md#gpuis-own-releases)), so adopting a gpui-kit that builds on gpui-pre (0.7.3
+does) would now mean a second copy of GPUI.
 
 - **Version lock.** gpui-kit pins an exact gpui-pre (`=0.3.9` in 0.7.3).
   Every kit upgrade moves GPUI too, and sheaf can't take a newer Zed GPUI fix

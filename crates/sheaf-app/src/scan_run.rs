@@ -1229,12 +1229,10 @@ mod tests {
             view.update(cx, |v, cx| {
                 v.start_scan(gated.opening(), opts(), OcrConfig::default(), EIGHT, cx);
             });
-            cx.spawn(async move |_| {
-                // The view kept, and the gate never opened.
-                let _kept = (view, gate);
-                futures::future::pending::<()>().await;
-            })
-            .detach();
+            // The view kept, and the gate never opened, until the process
+            // ends. Not by a detached task that waits forever: nothing can
+            // wake it, so async-task (4.8 on) frees it, and them with it.
+            std::mem::forget((view, gate));
         });
     }
 }
