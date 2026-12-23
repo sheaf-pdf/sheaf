@@ -7,7 +7,7 @@
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
-use super::{DaFont, Frame, Made, Slot, form_defaults, frame, limits, quadding};
+use super::{DaFont, Frame, Made, Slot, form_defaults, frame, making, quadding};
 use crate::content::Fallback;
 use crate::forms::field::{Value, value_changed};
 use crate::model::{DocState, FieldNode, Terminal, Widget};
@@ -94,15 +94,14 @@ fn text_of(value: Option<&Value>) -> Arc<str> {
 /// `look`'s appearance in `font`, and the fallback font
 /// ([`Fallback::SANS`]) for what that can't draw: its `/DA` parsed (none,
 /// or one that doesn't parse, is the empty one: Helvetica at an automatic
-/// size), then pdf-forms' maker under [`limits`] ([`text_with_fallback`]),
+/// size), then pdf-forms' maker within [`making`] ([`text_with_fallback`]),
 /// each grapheme cluster in the first of the two that draws the whole of
 /// it. What's made is one form, `/N`'s ([`Slot::Normal`]), and the glyphs
 /// it draws in the fallback: none where `font` draws all of the text, and
 /// then the form names `font` alone, byte for byte as one font draws it. A
 /// cluster neither draws is [`Unmade::Unencodable`].
 pub(super) fn make(look: &TextLook, font: DaFont) -> Result<Made, Unmade> {
-    let limits = limits();
-    let da = look.frame.da(&limits);
+    let da = look.frame.da();
     let mut field = TextField::new(&look.text);
     field.flags = FieldFlags::from_bits(look.flags);
     field.max_len = look.max_len;
@@ -112,7 +111,15 @@ pub(super) fn make(look: &TextLook, font: DaFont) -> Result<Made, Unmade> {
     let layout = font.font.layout();
     let MadeWithFallback {
         appearance, glyphs, ..
-    } = text_with_fallback(&field, &widget, &da, font.res, &layout, &fallback, &limits)?;
+    } = text_with_fallback(
+        &field,
+        &widget,
+        &da,
+        font.res,
+        &layout,
+        &fallback,
+        &mut making().budget(),
+    )?;
     Ok(Made {
         forms: vec![(Slot::Normal, appearance)],
         glyphs,

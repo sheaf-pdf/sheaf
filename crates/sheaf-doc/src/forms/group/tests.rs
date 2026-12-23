@@ -22,14 +22,12 @@ use crate::forms::fixture::{Button, Form, NO_TOGGLE_TO_OFF, RADIO, RADIOS_IN_UNI
 use crate::history::FixedCount;
 use crate::materialize::tests::open;
 use crate::model::{DocState, Document};
+use crate::pdf::Budget;
+use crate::pdf::forms;
 use crate::pdf::forms::group::{FieldGroup, on_state_name};
-use crate::pdf::forms::{self, Limits};
 use crate::pdf::{Dictionary, Object, ObjectId, Stream, literal};
 use crate::store::{BlobKind, Store};
 use crate::tx::fixture as fx;
-
-/// The family's caps, as it reads the corpus with them.
-const LIMITS: Limits = Limits::DEFAULT;
 
 /// The field named `name` in `d`.
 fn field(d: &Document, name: &str) -> FieldId {
@@ -773,9 +771,9 @@ fn family_group(o: &Opened, object: ObjectId) -> Option<FieldGroup> {
     let pdf = src.pdf();
     let unkept = Unkept::default();
     let objects = Objects::new(pdf, &unkept);
-    let form = forms::read(objects, pdf.catalog().ok()?, &LIMITS).ok()??;
+    let form = forms::read(objects, pdf.catalog().ok()?, &mut Budget::default()).ok()??;
     let (_, theirs) = form.terminals().find(|(_, f)| f.id() == Some(object))?;
-    forms::field_group(theirs, objects, &LIMITS).ok()?
+    forms::field_group(theirs, objects, &mut Budget::default()).ok()?
 }
 
 /// Every check box and radio field of one corpus file set beside the
@@ -838,7 +836,10 @@ fn tally(o: &Opened) -> Tally {
     let pdf = src.pdf();
     let unkept = Unkept::default();
     let objects = Objects::new(pdf, &unkept);
-    let family = match pdf.catalog().map(|c| forms::read(objects, c, &LIMITS)) {
+    let family = match pdf
+        .catalog()
+        .map(|c| forms::read(objects, c, &mut Budget::default()))
+    {
         Ok(Ok(Some(form))) => form,
         _ => {
             t.other
@@ -862,7 +863,7 @@ fn tally(o: &Opened) -> Tally {
             t.not_the_familys += 1;
             continue;
         };
-        let theirs = match forms::field_group(field, objects, &LIMITS) {
+        let theirs = match forms::field_group(field, objects, &mut Budget::default()) {
             Ok(Some(group)) => group,
             other => {
                 t.other.push(format!(

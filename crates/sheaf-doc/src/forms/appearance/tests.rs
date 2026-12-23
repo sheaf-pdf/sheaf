@@ -469,12 +469,13 @@ fn helvetica() -> (Arc<FieldFont>, Res) {
 #[test]
 fn every_kind_is_named_by_hand() {
     use crate::pdf::forms::Cap;
-    use crate::pdf::{Unreadable, Why};
+    use crate::pdf::{Bounds, Unreadable, Why};
     let unreadable = |why| Unreadable::new(ObjectId::new(7, 0), why, "no");
     let whys = [
         (Why::Damaged, "damaged"),
         (Why::Limit, "limit"),
         (Why::Capped, "capped"),
+        (Why::Bounds, "bounds"),
         (Why::Locked, "locked"),
         (Why::Source, "source"),
         (Why::Filter, "filter"),
@@ -486,24 +487,27 @@ fn every_kind_is_named_by_hand() {
         assert_eq!(error_kind(&Error::Unreadable(unreadable(why))), want);
     }
     let caps = [
-        (Cap::Fields, "fields"),
-        (Cap::Items, "items"),
-        (Cap::Text, "text"),
         (Cap::CombCells, "comb-cells"),
-        (Cap::FontBudget, "font-budget"),
-        (
-            Cap::Annots(AnnotsCap::AnnotsPerPage),
-            "annots:annots-per-page",
-        ),
         (Cap::Annots(AnnotsCap::ActionChain), "annots:action-chain"),
-        (Cap::Annots(AnnotsCap::Quads), "annots:quads"),
-        (Cap::Annots(AnnotsCap::Points), "annots:points"),
         (Cap::Annots(AnnotsCap::DestTree), "annots:dest-tree"),
+        (Cap::Annots(AnnotsCap::PageDepth), "annots:page-depth"),
     ];
     for (cap, name) in caps {
         let want = format!("limit:{name}");
         assert_eq!(unmade_kind(&Unmade::Limit(cap)), want);
         assert_eq!(error_kind(&Error::Limit(cap)), want);
+    }
+    let mut none = Bounds::DEFAULT.with_memory(0).with_work(0).budget();
+    let spent = [
+        (none.charge_memory(1).unwrap_err(), "budget:memory"),
+        (none.charge_work(1).unwrap_err(), "budget:work"),
+    ];
+    for (spent, want) in spent {
+        assert_eq!(unmade_kind(&Unmade::Budget(spent)), want);
+        assert_eq!(error_kind(&Error::Budget(spent)), want);
+        // And where a crate below pdf-forms ran out.
+        let below = crate::pdf::fonts::Error::Budget(spent);
+        assert_eq!(error_kind(&Error::from(below)), want);
     }
     let plain = [
         (Unmade::NoBox, "no-box"),
@@ -631,7 +635,7 @@ fn hostile_plain_data_is_refused_by_kind_or_made() {
         text: long.into(),
         ..p()
     };
-    assert_eq!(made(long), Err(Unmade::Limit(Cap::Text)));
+    assert_eq!(unmade_kind(&made(long).unwrap_err()), "budget:memory");
     let unencodable = TextLook {
         text: "中".into(),
         ..p()
@@ -1037,24 +1041,17 @@ fn a_dr_font_is_named_by_its_source_copy_and_place() {
     assert_eq!(named, res);
 }
 
-/// The caps are pdf-forms' with each sheaf has one of in its place, and
-/// the read layer's tree caps the family's.
+/// An appearance is made within as much text, and as many options, as
+/// sheaf reads of a value and an `/Opt`; and a comb has as many cells as
+/// the family draws.
 #[test]
-fn the_caps_are_the_family_s_with_sheaf_s() {
-    let ours = crate::source::Limits::DEFAULT;
-    let family = Limits::DEFAULT;
-    let caps = limits();
-    assert_eq!(caps.hops, ours.reader.max_depth);
-    assert_eq!(caps.annots, crate::source::annots::limits());
-    assert_eq!(caps.text, ours.forms.text);
-    assert_eq!(caps.items, ours.forms.items, "as many as an /Opt is read");
-    assert_eq!(caps.comb_cells, crate::forms::read::MAX_LAYOUT_LEN as usize);
-    assert_eq!(caps.fonts, ours.fonts());
-    assert_eq!(caps.font_budget, ours.content.decompressed);
-    assert_eq!((caps.fields, caps.depth), (family.fields, family.depth));
-    // Each of sheaf's is its own, not the family's.
-    assert_ne!(caps.text, family.text);
-    assert_ne!(caps.items, family.items);
-    assert_ne!(caps.hops, family.hops);
-    assert_ne!(caps.font_budget, family.font_budget);
+fn an_appearance_is_made_within_what_a_form_is_read_within() {
+    let ours = crate::source::Limits::DEFAULT.forms;
+    let making = making();
+    assert_eq!(making.memory, ours.text);
+    assert_eq!(making.work, ours.items as u64, "as many as an /Opt is read");
+    assert_eq!(
+        crate::forms::read::MAX_LAYOUT_LEN as usize,
+        crate::pdf::forms::COMB_CELLS
+    );
 }

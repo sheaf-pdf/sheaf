@@ -82,7 +82,9 @@ use sheaf_doc::model::{FieldNode, Terminal};
 use sheaf_doc::pdf::content::{Res, ResBody};
 use sheaf_doc::pdf::forms::{Appearance, FieldFont, Unmade};
 use sheaf_doc::pdf::gfx::DefaultAppearance;
-use sheaf_doc::pdf::{Dictionary, Document as Pdf, Object, ObjectId, Stream, StreamExt, literal};
+use sheaf_doc::pdf::{
+    Budget, Dictionary, Document as Pdf, Object, ObjectId, Stream, StreamExt, literal,
+};
 use sheaf_doc::prim::{Key, Prim, Val};
 use sheaf_doc::realize::{ViewInputs, overlay_appearances};
 use sheaf_doc::store::BlobKind;
@@ -1478,8 +1480,7 @@ fn keep_row(
 
 /// Whether `look`'s `/DA` asks for an automatic size: `0 Tf`, or no size.
 fn auto_size(look: &TextLook) -> bool {
-    let limits = appearance::limits();
-    let da = DefaultAppearance::parse(&look.frame.da, &limits.annots.content);
+    let da = DefaultAppearance::parse(&look.frame.da, &mut Budget::default());
     da.is_none_or(|da| da.font_size.is_none_or(|size| size == 0.0))
 }
 

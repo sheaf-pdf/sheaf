@@ -221,15 +221,18 @@ blob, and a source parses the blob in place:
   entries, which share what the page holds, as the pages under a node
   share what they inherit and pages naming one `/Annots` array share it.
 - **One `Limits`** caps every reader of a source: `LazyPdf`'s (256 MiB a
-  stream decompressed, 1,024 sections, 8,388,607 objects and twice as
-  many cross-reference stream entries, references 64 deep), the page
-  tree's (1,024 levels, fewer than 0xFFFFF pages), the form reader's and,
-  from slice 6, content's (`Limits.content`, which pdf-content-streams
-  reads a page's content under, as `ContentLimits::family` gives them:
-  256 MiB of a page's streams decompressed together, 65,536 operands
-  before an operator, marked content 512 deep, arrays and dictionaries
-  too but never past the 64 levels PDFium reads, and 64 MiB of an inline
-  image's data).
+  stream decompressed, 8,388,607 objects and twice as many
+  cross-reference stream entries, references 64 deep), the form reader's
+  and content's (`Limits.content`: 256 MiB of memory, a page's streams,
+  its forms and its fonts decompressed together, and 2²⁸ steps of work).
+  A call into the PDF family is handed what it may spend as `Bounds` (the
+  bytes one stream decodes to, memory, work) and spends a `Budget` of
+  them; every other cap is a constant of the family's: 1,024
+  cross-reference sections, as many entries as the file has bytes (2²⁰
+  where that's more), a page tree of 1,024 levels and fewer than 0xFFFFF
+  pages, 65,536 operands before an operator, marked content 512 deep
+  where ranges are found and 256 where a page is interpreted, arrays and
+  dictionaries in content 64 deep.
   Breaking one, a `/Kids` cycle, a `/Parent` loop or an object that
   doesn't decrypt is a typed error, never a panic, a hang or memory
   without bound; nothing is repaired. So the app doesn't open such a
@@ -710,7 +713,8 @@ on each side. `Content` is left as the fixtures' builder, and its
 - **Splicing is safe or refused.** The splice is pdf-content-streams'
   (`splice`, `splice_each`, `Spliced`, `without_keys`, re-exported by
   `content`), called with the color spaces content was read with
-  (`content::res_cx`) and its caps (`ContentLimits::family`), so the
+  (`content::res_cx`), within a budget of its bounds
+  (`ContentLimits::bounds`), so the
   ranges it's given were found by the tokens it judges them by. `splice`
   takes ranges out of a page's streams and keeps every other byte as it
   was; a stream nothing is taken from is borrowed, and a space goes
@@ -1098,8 +1102,8 @@ splices read too (from M18 slice 17, when sheaf's lexer went).
   and `encode(objects, &Concat, resources, &Limits, &Fonts)`. Each reads
   any of sheaf's sources (`ReadObjects`, as `content::Objects` lends
   them, below), what the source doesn't keep held for that call alone
-  (What a page interpreted keeps, below), under sheaf's caps as
-  `Limits::gfx` gives them (Bounded, below), with sheaf's rule for an
+  (What a page interpreted keeps, below), within a budget of
+  `ContentLimits::bounds` (Bounded, below), with sheaf's rule for an
   object that doesn't read: no sink
   where each form is judged on its own (`&mut ()`, so pdf-gfx makes none
   of the lookups only a sink wants), and `FailClosed` where forms are
@@ -1225,12 +1229,12 @@ splices read too (from M18 slice 17, when sheaf's lexer went).
   followed, a stream's dictionary without its data read, neither kept by
   the source (held by the call's `Unkept`, above), and a stream is
   decoded by sheaf's own decoding within the limit, never kept, so a
-  font's program, CMaps and CharProcs don't stay in a lazy reader; the
-  limits are `Limits::fonts`. The interpreter takes
+  font's program, CMaps and CharProcs don't stay in a lazy reader. The
+  interpreter takes
   the same provider and the same `Fonts` (from slice 23). `Font::read`
   reads a file's font as
-  PDFium does, failing only past the budget it decompresses within
-  (pdf-fonts' `Error::TooLarge`): its kind (Type1, MMType1, TrueType, Type3, or Type0 over
+  PDFium does, failing only past the budget it spends
+  (pdf-fonts' `Error::Budget`): its kind (Type1, MMType1, TrueType, Type3, or Type0 over
   CIDFontType0 or 2); its codes (`codes`, split as PDFium's
   `CPDF_CMap::GetNextChar` splits them: by an embedded CMap's codespace,
   a byte each by one range but two where it's of two bytes, by more each
@@ -1318,7 +1322,7 @@ splices read too (from M18 slice 17, when sheaf's lexer went).
   interpreted where it's drawn, in a state of its own: its matrix, its
   `/BBox` clipping, its resources its own, else those of what draws it;
   each form is read once an interpretation. A use deeper than
-  `ContentLimits.form_depth` (40, PDFium's `kMaxFormLevel`) is refused
+  `FORM_DEPTH` (40, PDFium's `kMaxFormLevel`) is refused
   (`Refused::Depth`) and the page goes on, as PDFium skips it; so is a
   use within itself (`Refused::Cycle`), at once. PDFium's own cycle check
   compares the buffers it reads each use into, which it makes afresh for
@@ -1338,39 +1342,33 @@ splices read too (from M18 slice 17, when sheaf's lexer went).
   nothing, a stray `EMC` is passed over, a range left open ends where
   its content does, and a form's `EMC`s can't end what its drawer
   opened.
-- **Bounded.** pdf-gfx's caps (`pdf::gfx::Limits`) are sheaf's, given
-  once by `source::Limits::gfx`: `ContentLimits`' `form_depth` (40);
-  `states`, the `q`s saved at once (65,536: PDFium has no cap, so this
-  one bounds memory only); `operators` and `glyphs` (2²⁴ each),
-  `interpreted`, the bytes of content read (2³⁰), and `segments`, path
-  segments (2²³: of all painted, and of the clip and the path being
-  built together, which bounds what paths and the clip hold), each but
-  `states` counted across every form use, so a form drawn many times
-  costs each time, one of whitespace too; marked nesting (`marked`,
-  `Cap::Marked`) as content's `depth` (512); content's caps as
-  `ContentLimits::family` gives them (`operands` is the operand stack)
-  and fonts' as `Limits::fonts`; and forms and fonts decompress within
-  what the page's streams leave of `decompressed`. pdf-gfx counts some
-  of them its own way: `states` within each content stream (a form's
-  `q`s apart from what draws it), `marked` every range open across a
-  form and what draws it, and content longer than `decompressed` is past
-  it before it's read. Text in a clipping mode past the 1,024 objects
-  PDFium's clip takes keeps no glyphs. Past a cap is
-  `GfxError::Limit(Cap)`, never a partial answer; content whose tokens
-  don't read, or past their caps (arrays and dictionaries nested past
-  the 64 levels PDFium builds among them, whatever `depth` says), is
-  `GfxError::Content`, a form whose stream doesn't decode
+- **Bounded.** Each call spends one budget of `ContentLimits::bounds`.
+  Its work (`work`, 2²⁸ steps) is a step for each operator, glyph and
+  painted path segment and for every 64 bytes of content read, counted
+  across every form use, so a form drawn many times costs each time, one
+  of whitespace too, and what its fonts cost to read. Its memory
+  (`decompressed`, 256 MiB) is the content, the forms and the fonts'
+  programs decompressed, what drawing their glyphs costs, and the path
+  segments held. The rest are pdf-gfx's own: forms `FORM_DEPTH` (40)
+  deep, `STATES` (256) `q`s saved at once within each content stream (a
+  form's apart from what draws it), and `MARKED` (256) ranges of marked
+  content open across a form and what draws it. Text in a clipping mode
+  past the 1,024 objects PDFium's clip takes keeps no glyphs. Past the
+  budget is `GfxError::Budget`, past a cap `GfxError::Limit(Cap)`, never a
+  partial answer; content whose tokens don't read, or past their caps
+  (arrays and dictionaries nested past the 64 levels PDFium builds among
+  them), is `GfxError::Content`, a form whose stream doesn't decode
   `GfxError::FormStream`, an object a reason stops
   `GfxError::Unreadable` (Failing closed, above); and geometry an `f32`
   can't hold (a CTM, a form's matrix, the line, a glyph's box by a bound
   worked from its font's extent, its outlines' reach included, a path,
   an image's corners, a shading) is `Error::NotFinite`. It never panics
-  or recurses past `form_depth`. The most any page of the corpus comes
-  to: 1,217,210 operators (13.8× under the cap), 41,050 glyphs,
-  17,864,912 bytes of content read, 17,980,634 bytes decompressed with
-  its fonts' programs (6.7% of `decompressed`), 995,739 path segments
-  (`segments` stays 2²³, 8.4× that), 745 form uses, forms 10 deep, 67
-  states saved, marked content 9 deep.
+  or recurses past `FORM_DEPTH`. The most any page of the corpus comes
+  to: 2,428,100 steps of work (0.9% of `work`), 1,217,210 of them
+  operators and 995,739 path segments, 41,050 glyphs, 17,864,912 bytes of
+  content read, 17,980,634 bytes decompressed with its fonts' programs
+  (6.7% of `decompressed`), 745 form uses, forms 10 deep, 67 states
+  saved, marked content 9 deep.
 - **Written again** (`interp::encode`, pdf-gfx's `encode_with`, giving
   `EncodedPage { content, forms }`): the page's operators as one stream,
   and once each the content of every form it draws, as written
@@ -1454,8 +1452,7 @@ splices read too (from M18 slice 17, when sheaf's lexer went).
   point: at the origin, and equal to the loose box on every side where
   the outline is known and nothing guessed (90,676,967), else within it
   and equal where the outline lies within; 3,534 with codes or widths
-  guessed counted; one file's 38 glyphs, whose corrupt program PDFium
-  can't load and sheaf reads, allowed by count; and the glyphs and
+  guessed counted; and the glyphs and
   characters it can't say why it matched none for (70,633 and 231) held
   to each file's count in a checked-in list
   (`content_interp_unexplained.tsv`), so text the interpreter misses
@@ -1683,9 +1680,8 @@ below): from `sheaf edit` today, and in the app from the filling slices
   names in *its own source's* `/AcroForm /DR /Font`, under the source's
   name: one `merge_dr` renamed in the written `/DR` is still that
   object. `read_font` hands the source's catalog and `content::Objects`
-  to `FieldFont::find_in_catalog`, which follows references no deeper
-  than sheaf's reader does (`limits`); sheaf walks nothing of `/DR`
-  for it. `Source::field_font`
+  to `FieldFont::find_in_catalog`, which follows references as deep as
+  the family does (32); sheaf walks nothing of `/DR` for it. `Source::field_font`
   keeps what it read by name, a font or why it couldn't be read (locked,
   past a reader's cap, past the font budget; never the source's own I/O
   failing, `Why::Source`, which the next read may not meet), at most 256
@@ -3390,7 +3386,9 @@ below).
   packed, are written as objects of their own, encrypted each on its
   own. On a stable save the `/Encrypt` dictionary stays at its number,
   and a cross-reference stream takes a number past every one the primary
-  and the previous save used.
+  and the previous save used. It lists every number up to it, so where
+  that is more rows than a file its size is read for (`entries_read`: its
+  bytes, or 2²⁰), a table is written instead, and nothing is packed.
   An AES IV is HMAC-SHA256 under the file key of the object's `ObjKey`
   and the plaintext (`Crypt::encrypt_as`), an update's section's too
   from slice 10, and a container's under `ObjKey::Container`, its

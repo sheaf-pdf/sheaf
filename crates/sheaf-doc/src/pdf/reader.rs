@@ -8,21 +8,31 @@ use std::sync::{Arc, OnceLock};
 
 use pdf_crypt::Password;
 use pdf_filters::Backend;
+use pdf_objects::limits::Bounds;
 use pdf_objects::object::{Data, Dict, Object, ObjectId, Stream, Value};
 use pdf_objects::parse::Parser;
 use pdf_structure::read::{Fault, Options};
+
+/// The most cross-reference sections read in a file's `/Prev` chain.
+pub use pdf_structure::read::SECTIONS;
 use pdf_structure::write::{Encryptor, ReadFrom};
 use pdf_structure::{ByteSource, Encryption, Origin, Reading, Record, Unread};
 
 use super::{DecryptionError, Document, Error, Limit, Result};
+
+/// How many cross-reference entries the family reads of a file `len` bytes
+/// long: as many as it has bytes, or 2²⁰ where that's more. A file that
+/// lists more doesn't open ([`Limit::Objects`]).
+#[must_use]
+pub fn entries_read(len: usize) -> usize {
+    len.max(1 << 20)
+}
 
 /// Caps on what [`LazyPdf`] reads. Breaking one is [`Error::Limit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadLimits {
     /// Bytes an object stream or a cross-reference stream may decompress to.
     pub max_decompressed: usize,
-    /// Cross-reference sections in the `/Prev` chain.
-    pub max_sections: usize,
     /// Object numbers: the cross-reference table's size (ISO 32000-1 Annex C's 8,388,607
     /// indirect objects).
     pub max_objects: u32,
@@ -33,7 +43,6 @@ pub struct ReadLimits {
 impl ReadLimits {
     pub const DEFAULT: ReadLimits = ReadLimits {
         max_decompressed: 256 << 20,
-        max_sections: 1024,
         max_objects: 8_388_607,
         max_depth: 64,
     };
@@ -212,12 +221,6 @@ impl LazyPdf {
         password: Option<&str>,
         limits: &ReadLimits,
     ) -> Result<LazyPdf> {
-        let mut struct_limits = pdf_structure::Limits::DEFAULT;
-        struct_limits.sections = limits.max_sections;
-        struct_limits.stream = limits.max_decompressed;
-        struct_limits.budget = usize::MAX;
-        struct_limits.entries = Some(limits.max_objects as usize);
-
         let pw_pair;
         let passwords: &[Password<'_>] = match password {
             Some(pw) if !pw.is_empty() => {
@@ -228,7 +231,11 @@ impl LazyPdf {
         };
 
         let mut options = Options::DEFAULT;
-        options.limits = struct_limits;
+        // What the streams it keeps decoded come to in all isn't bounded:
+        // each is by its own cap.
+        options.bounds = Bounds::DEFAULT
+            .with_stream_bytes(limits.max_decompressed)
+            .with_memory(usize::MAX);
         options.flate = Backend::ZlibRs;
         options.passwords = passwords;
 
@@ -279,6 +286,12 @@ impl LazyPdf {
                 } if *moved > 0 || *scanned > 0 || *neither > 0 => entry_shifted = true,
                 _ => {}
             }
+        }
+
+        // The family reads as many entries as the file has bytes; a table's
+        // are held to sheaf's cap here, as a stream's are before it's read.
+        if reading.ids().nth(limits.max_objects as usize).is_some() {
+            return Err(Error::Limit(Limit::Objects));
         }
 
         let unwritten = reading.trailer().unwritten.is_some();
@@ -1278,7 +1291,7 @@ fn precheck_xref_stream_caps(
         if !visited.insert(off) {
             break;
         }
-        if visited.len() > limits.max_sections {
+        if visited.len() > SECTIONS {
             return Err(Error::Limit(Limit::Sections));
         }
         let Some(pos) = header_offset.checked_add(off).filter(|&p| p < len) else {

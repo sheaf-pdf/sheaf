@@ -135,7 +135,7 @@ fn dictionary<'o>(
     unkept: &'o Unkept,
 ) -> Option<(&'o Dictionary, Option<ObjectId>)> {
     match at {
-        AnnotAt::Object(r) => match Objects::new(fresh, unkept).resolve(r.id)?.value() {
+        AnnotAt::Object(r) => match Objects::new(fresh, unkept).resolve(r.id).ok()??.value() {
             Value::Dict(dict) => Some((dict, Some(fresh.end(r.id)))),
             _ => None,
         },
@@ -254,7 +254,10 @@ impl<'o> Showing<'o> {
     /// `o`, or the object it refers to: none where that isn't there.
     fn reached(&self, o: &'o Object) -> Option<&'o Object> {
         match o.as_reference() {
-            Some(id) => Objects::new(self.fresh, self.unkept).resolve(id),
+            Some(id) => Objects::new(self.fresh, self.unkept)
+                .resolve(id)
+                .ok()
+                .flatten(),
             None => Some(o),
         }
     }
@@ -457,7 +460,7 @@ pub(crate) mod tests {
     /// A chain of actions one past pdf-semantics' cap, each the next's
     /// `/Next`: its first, which an annotation's `/A` names.
     pub(crate) fn long_chain(pdf: &mut Pdf) -> ObjectId {
-        let cap = annots::limits().semantics.action_chain;
+        let cap = crate::pdf::annots::ACTION_CHAIN;
         let mut next = None;
         for _ in 0..=cap {
             let mut action =

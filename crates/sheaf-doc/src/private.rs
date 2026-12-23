@@ -338,8 +338,7 @@ fn in_content(
         }
         return;
     };
-    let family = lim.content.family();
-    for token in tokens(bytes, res, &family) {
+    for token in tokens(bytes, res, lim.content.bounds().budget()) {
         let operand = match token {
             Ok((_, Tok::Operand(operand))) => operand,
             Ok(_) => continue,
@@ -356,7 +355,7 @@ fn in_content(
             // A list that ends early (a key that's no name, a value
             // that's no object) is no dictionary, and its keys aren't
             // read: it's searched as written.
-            match content::object(operand, &family) {
+            match content::object(operand) {
                 Some(list) => object(at, &list, f),
                 None if says_shef(operand) => f(at, Said::Unread),
                 None => {}

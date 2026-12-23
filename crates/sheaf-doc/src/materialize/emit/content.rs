@@ -116,6 +116,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::pdf::Bounds;
+use crate::pdf::content::CodedEnds;
 use crate::pdf::{
     Data, Dictionary, Object, ObjectId, Stream, StreamExt, Value, dictionary, literal,
 };
@@ -640,8 +642,9 @@ fn rebuilt(
     let resources = facts.resources.as_deref();
     // None where its resources don't read, as where its content doesn't.
     let res = content::res_cx(src.pdf(), resources, lim).ok()?;
-    // The content is read with pdf-content-streams' limits.
-    let cs = &lim.content.family();
+    // Each reading of the content has a budget of its own.
+    let bounds = lim.content.bounds();
+    let ends = CodedEnds::default();
     let filtered = |dict: &Dictionary| {
         let Some(Marker::Gen { id, .. }) = Marker::of(dict) else {
             return false;
@@ -770,7 +773,7 @@ fn rebuilt(
             Err(_) => stayed += 1,
         }
     }
-    let each = content::splice_each(concat, &res, cs, &groups);
+    let each = content::splice_each(concat, &res, ends, &groups, &mut bounds.budget());
     let spliced = taken_or_none(each, groups.len());
     let refused = |taken: &[bool]| taken.iter().filter(|t| !**t).count();
     let text_stayed = refused(&spliced.taken[..texts_cut]);
@@ -798,10 +801,17 @@ fn rebuilt(
         .map(whole)
         .collect();
     out_of.extend(&cuts);
-    let mut kept = content::kept(concat, &res, cs, &out_of).ok()?;
+    let mut kept = content::kept(concat, &res, ends, &out_of, &mut bounds.budget()).ok()?;
     if !saved_layers.is_empty() {
         let streams: Vec<&[u8]> = saved_layers.iter().map(|&i| concat.stream(i)).collect();
-        let drawn = content::names_used(&Concat::new(&streams), &res, cs, &[]).ok()?;
+        let drawn = content::names_used(
+            &Concat::new(&streams),
+            &res,
+            ends,
+            &[],
+            &mut bounds.budget(),
+        )
+        .ok()?;
         for (kind, name) in drawn.iter() {
             kept.dropped.remove(kind, name);
         }
@@ -824,12 +834,19 @@ fn rebuilt(
         {
             continue;
         }
-        match content::without_keys(concat, &res, cs, span, &private::LIST_KEYS) {
+        match content::without_keys(
+            concat,
+            &res,
+            ends,
+            span,
+            &private::LIST_KEYS,
+            &mut bounds.budget(),
+        ) {
             Ok(rewrite) => rewrites.extend(rewrite),
             Err(_) => lists += 1,
         }
     }
-    let (spliced, unwritten) = streams_made(&spliced, concat, &res, cs, &rewrites);
+    let (spliced, unwritten) = streams_made(&spliced, concat, &res, bounds, &rewrites);
     lists += unwritten;
     // Each stream as written: a copy where it changed, or where its
     // dictionary loses what sheaf marked it with, else the file's.
@@ -959,15 +976,16 @@ fn streams_made<'a>(
     spliced: &Spliced,
     concat: &'a Concat,
     res: &ResCx,
-    cs: &crate::pdf::content::Limits,
+    bounds: Bounds,
     rewrites: &[Rewrite],
 ) -> (Option<Vec<Cow<'a, [u8]>>>, usize) {
-    match spliced.streams(concat, res, cs, rewrites) {
+    let ends = CodedEnds::default();
+    match spliced.streams(concat, res, ends, rewrites, &mut bounds.budget()) {
         Ok(streams) => (streams, 0),
         Err(e) => {
             log::warn!("a page's lists keep sheaf's private data: {e}");
             // Without lists it's refused only another content's ranges.
-            let alone = spliced.streams(concat, res, cs, &[]);
+            let alone = spliced.streams(concat, res, ends, &[], &mut bounds.budget());
             let alone =
                 alone.inspect_err(|e| log::warn!("nothing is taken out of a page's content: {e}"));
             (alone.ok().flatten(), rewrites.len())
@@ -1735,25 +1753,26 @@ mod tests {
     fn content_a_splice_cant_read_keeps_every_range() {
         let s: &[u8] = b"/A BMC EMC /B BMC EMC (no end";
         let c = Concat::new(&[s]);
-        let (res, cs) = (ResCx::none(), Limits::DEFAULT.content.family());
+        let (res, bounds) = (ResCx::none(), Limits::DEFAULT.content.bounds());
+        let ends = CodedEnds::default();
         let groups = [
             vec![span_of(s, b"/A BMC EMC")],
             vec![span_of(s, b"/B BMC EMC")],
         ];
-        let each = content::splice_each(&c, &res, &cs, &groups);
+        let each = content::splice_each(&c, &res, ends, &groups, &mut bounds.budget());
         assert!(matches!(each, Err(SpliceError::Read(_))), "{each:?}");
         let spliced = taken_or_none(each, groups.len());
         assert_eq!(spliced.taken, [false, false]);
         assert!(!spliced.takes(&c, groups[0][0]));
-        assert_eq!(streams_made(&spliced, &c, &res, &cs, &[]), (None, 0));
+        assert_eq!(streams_made(&spliced, &c, &res, bounds, &[]), (None, 0));
         // One it reads is as it gave it.
         let s: &[u8] = b"/A BMC EMC 0 g";
         let c = Concat::new(&[s]);
         let groups = [vec![span_of(s, b"/A BMC EMC")]];
-        let each = content::splice_each(&c, &res, &cs, &groups);
+        let each = content::splice_each(&c, &res, ends, &groups, &mut bounds.budget());
         let spliced = taken_or_none(each, groups.len());
         assert_eq!(spliced.taken, [true]);
-        let (streams, unwritten) = streams_made(&spliced, &c, &res, &cs, &[]);
+        let (streams, unwritten) = streams_made(&spliced, &c, &res, bounds, &[]);
         assert_eq!((&*streams.unwrap()[0], unwritten), (&b" 0 g"[..], 0));
     }
 
@@ -1764,9 +1783,11 @@ mod tests {
     /// lists stay as they were, counted, and what's taken out still goes.
     #[test]
     fn lists_that_cant_be_written_again_together_stay() {
-        let (res, cs) = (ResCx::none(), Limits::DEFAULT.content.family());
+        let (res, bounds) = (ResCx::none(), Limits::DEFAULT.content.bounds());
+        let ends = CodedEnds::default();
         let list = |c: &Concat, range: SpanAcross| {
-            let rewrite = content::without_keys(c, &res, &cs, range, &LIST_KEYS);
+            let rewrite =
+                content::without_keys(c, &res, ends, range, &LIST_KEYS, &mut bounds.budget());
             rewrite.unwrap().unwrap()
         };
         let nothing = Spliced::default();
@@ -1776,7 +1797,7 @@ mod tests {
         let a = list(&c, span_of(s, b"/A <</SHEF_Gen (~%)>> BDC EMC"));
         let b = list(&c, span_of(s, b"/C <</SHEF_Gen (~%)>> BDC EMC"));
         // Each alone is made.
-        let (alone, unwritten) = streams_made(&nothing, &c, &res, &cs, std::slice::from_ref(&a));
+        let (alone, unwritten) = streams_made(&nothing, &c, &res, bounds, std::slice::from_ref(&a));
         assert_eq!(unwritten, 0);
         assert_eq!(
             &*alone.unwrap()[0],
@@ -1784,18 +1805,18 @@ mod tests {
             /A <<>> BDC EMC /C <</SHEF_Gen (~%)>> BDC EMC 0 0 9 9 re f ~> EI"[..]
         );
         // Both together would run the image on: neither is, no stream changes.
-        assert_eq!(streams_made(&nothing, &c, &res, &cs, &[a, b]), (None, 2));
+        assert_eq!(streams_made(&nothing, &c, &res, bounds, &[a, b]), (None, 2));
 
         let s: &[u8] = b"BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 41 EI q % > (\n Q \
             /A <</SHEF_Gen (>%) /B 1>> BDC EMC 0 0 9 9 re f EI";
         let c = Concat::new(&[s]);
         let cut = span_of(s, b"q % > (\n Q");
-        let each = content::splice_each(&c, &res, &cs, &[vec![cut]]);
+        let each = content::splice_each(&c, &res, ends, &[vec![cut]], &mut bounds.budget());
         let spliced = taken_or_none(each, 1);
         assert_eq!(spliced.taken, [true]);
         let rewrite = list(&c, span_of(s, b"/A <</SHEF_Gen (>%) /B 1>> BDC EMC"));
         // With the comment taken out the list stays, and the comment goes.
-        let (streams, unwritten) = streams_made(&spliced, &c, &res, &cs, &[rewrite]);
+        let (streams, unwritten) = streams_made(&spliced, &c, &res, bounds, &[rewrite]);
         assert_eq!(unwritten, 1);
         assert_eq!(
             &*streams.unwrap()[0],

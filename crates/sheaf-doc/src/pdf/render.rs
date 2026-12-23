@@ -33,9 +33,9 @@ pub mod raster {
     //! What a page is drawn under (`pdf-raster`): where and how big
     //! ([`Viewport`], turned a further [`Rotation`], pdf-gfx's), the
     //! options of one draw ([`RenderOpts`]: what's drawn, [`Draw`]; in
-    //! what byte order, [`PixelFormat`]; the bounds, [`Limits`]), and how
-    //! a draw fails ([`Error`], a bound passed by [`LimitKind`]).
+    //! what byte order, [`PixelFormat`]), the most pixels one draw makes ([`MAX_PIXELS`]), and how a
+    //! draw fails ([`Error`], a cap passed by [`LimitKind`]).
 
     pub use pdf_gfx::Rotation;
-    pub use pdfs::raster::{Draw, Error, LimitKind, Limits, PixelFormat, RenderOpts, Viewport};
+    pub use pdfs::raster::{Draw, Error, LimitKind, MAX_PIXELS, PixelFormat, RenderOpts, Viewport};
 }

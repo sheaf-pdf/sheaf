@@ -1161,7 +1161,7 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("content::page::Join", 19),
     // The splice is the family's (`content::splice`, `splice_each`,
     // `Spliced`, `Rewrite`, `SpliceError`, `without_keys`), called with
-    // `ResCx::family` and `ContentLimits::family`. Content it can't read
+    // `ResCx::family` and a budget of `ContentLimits::bounds`. Content it can't read
     // is `SpliceError::Read`, with the family's error.
     ("content::splice::splice", 19),
     ("content::splice::splice_each", 19),
@@ -1184,7 +1184,7 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("content::font::std14::Std14::encoding", 22),
     // A font a file draws in is pdf-fonts' `Font`, `content::Font`, read
     // from a source's objects as `content::Objects` gives them, under
-    // `Limits::fonts()`. sheaf's own reader, its programs, CMaps,
+    // the call's budget. sheaf's own reader, its programs, CMaps,
     // encodings and metrics went with them.
     ("content::font::Foreign", 22),
     ("content::font::TooLarge", 22),
@@ -1424,8 +1424,7 @@ const QUALIFIED_ONLY: &[&str] = &[
     "Ops",
     "Report",
     "args",
-    // `ContentLimits::family`, content's caps as pdf-content-streams takes
-    // them, and a transaction's or a tab's steps: not those of sheaf's
+    // The PDF layer's modules as tests name them, and a transaction's or a tab's steps: not those of sheaf's
     // own lexer, `ResCx::family` and `steps` (M18 slice 17).
     "family",
     "steps",

@@ -16,7 +16,7 @@
 //! what the source doesn't keep (an XObject's dictionary, a font's
 //! stream's) held for the call alone ([`Unkept`]), so that interpreting
 //! pages, however many, keeps nothing more of the source, under sheaf's
-//! caps ([`Limits::gfx`]). An object the source can't read
+//! caps ([`ContentLimits::bounds`](crate::source::ContentLimits::bounds)). An object the source can't read
 //! for a reason that isn't the file's (I/O, a password, a cap) stops
 //! either, as pdf-gfx's own error ([`Error::Gfx`]); one that is damaged,
 //! which pdf-gfx reads as none and never fails for, stops one that draws
@@ -80,22 +80,23 @@ pub fn interpret<R: ReadObjects + ?Sized>(
     visit: impl FnMut(Event<'_>) -> ControlFlow<()>,
 ) -> Result<Summary, Error> {
     let unkept = Unkept::default();
-    let (objects, lim) = (Objects::new(objects, &unkept), lim.gfx());
+    let objects = Objects::new(objects, &unkept);
+    let budget = &mut lim.content.bounds().budget();
     match opts.forms {
         Forms::Skip => Ok(gfx::interpret_with(
             objects,
             content,
             resources,
-            &lim,
             fonts,
             opts,
+            budget,
             &mut (),
             visit,
         )?),
         Forms::Descend => {
             let mut sink = FailClosed::default();
             let read = gfx::interpret_with(
-                objects, content, resources, &lim, fonts, opts, &mut sink, visit,
+                objects, content, resources, fonts, opts, budget, &mut sink, visit,
             );
             sink.failed(read)
         }
@@ -120,8 +121,8 @@ pub fn encode<R: ReadObjects + ?Sized>(
         Objects::new(objects, &unkept),
         content,
         resources,
-        &lim.gfx(),
         fonts,
+        &mut lim.content.bounds().budget(),
         &mut sink,
     );
     sink.failed(written)

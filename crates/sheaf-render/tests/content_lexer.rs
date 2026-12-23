@@ -125,8 +125,8 @@ fn string(o: &[u8]) -> bool {
 /// Whether a `TJ` array holds a string, its elements read as tokens.
 fn has_string(array: &[u8]) -> bool {
     let inner = &array[1..array.len().saturating_sub(1).max(1)];
-    let lim = Limits::DEFAULT.content.family();
-    tokens(inner, &ResCx::none(), &lim)
+    let budget = Limits::DEFAULT.content.bounds().budget();
+    tokens(inner, &ResCx::none(), budget)
         .map_while(Result::ok)
         .any(|(_, t)| match t {
             Tok::Operand(o) => string(o),
@@ -148,8 +148,8 @@ fn read(
     let content = PageContent::read(pdf, &page.contents, &lim).map_err(|e| e.to_string())?;
     let res = res_cx(pdf, page.resources.as_deref(), &lim)
         .map_err(|e| ContentFault::Resources(e).to_string())?;
-    let family = lim.content.family();
-    let tokens = tokens(content.concat().bytes(), &res, &family).map(|token| {
+    let budget = lim.content.bounds().budget();
+    let tokens = tokens(content.concat().bytes(), &res, budget).map(|token| {
         let (_, token) = token.map_err(|e| content.fault(e).to_string())?;
         Ok(token)
     });

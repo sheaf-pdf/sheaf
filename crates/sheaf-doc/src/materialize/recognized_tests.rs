@@ -103,10 +103,10 @@ pub(super) fn depth(pdf: &Pdf, page: ObjectId) -> (i32, Balance) {
         .collect();
     let streams: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
     let concat = Concat::new(&streams);
-    let lim = Limits::DEFAULT;
     let (mut now, mut deepest) = (0, 0);
-    let (none, lim) = (ResCx::none(), lim.content.family());
-    for token in tokens(concat.bytes(), &none, &lim) {
+    let none = ResCx::none();
+    let mut budget = Limits::DEFAULT.content.bounds().budget();
+    for token in tokens(concat.bytes(), &none, budget.clone()) {
         match token.unwrap().1 {
             Tok::Op(b"q") => now += 1,
             Tok::Op(b"Q") => now -= 1,
@@ -114,7 +114,13 @@ pub(super) fn depth(pdf: &Pdf, page: ObjectId) -> (i32, Balance) {
         }
         deepest = deepest.max(now);
     }
-    let balance = crate::content::balance(&concat, &none, &lim).unwrap();
+    let balance = crate::content::balance(
+        &concat,
+        &none,
+        crate::pdf::content::CodedEnds::default(),
+        &mut budget,
+    )
+    .unwrap();
     (deepest, balance)
 }
 

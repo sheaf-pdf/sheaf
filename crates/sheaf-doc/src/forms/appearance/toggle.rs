@@ -23,7 +23,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use super::{Frame, Made, Slot, frame, limits, read_widget};
+use super::{Frame, Made, Slot, frame, making, read_widget};
 use crate::annot::AnnotId;
 use crate::content::{Glyphs, Res};
 use crate::forms::field::FieldKind;
@@ -117,7 +117,7 @@ pub(super) fn stale(st: &DocState, aid: AnnotId, w: &Widget) -> bool {
 }
 
 /// `look`'s appearances, made by pdf-forms ([`check_box`] or
-/// [`radio_button`]) under [`limits`]: its `/DA` parsed (none, or one that
+/// [`radio_button`]) within [`making`]: its `/DA` parsed (none, or one that
 /// doesn't parse, is the empty one: black, at the mark's own size), the
 /// mark the caption names in ZapfDingbats ([`zapf_dingbats`]). The forms:
 /// the on state's normal ([`Slot::Normal`]) and down ([`Slot::Down`]), and
@@ -126,8 +126,7 @@ pub(super) fn stale(st: &DocState, aid: AnnotId, w: &Widget) -> bool {
 /// [`Unmade::Unencodable`]: a caption ZapfDingbats has no glyph for shows
 /// the default mark.
 pub(super) fn make(look: &ToggleLook) -> Result<Made, Unmade> {
-    let limits = limits();
-    let da = look.frame.da(&limits);
+    let da = look.frame.da();
     let widget = look.frame.widget();
     let mut button = ToggleButton::new();
     button.caption = look.caption.as_deref();
@@ -141,7 +140,13 @@ pub(super) fn make(look: &ToggleLook) -> Result<Made, Unmade> {
         down_on,
         down_off,
         ..
-    } = maker(&button, &widget, &da, zapf_dingbats(), &limits)?;
+    } = maker(
+        &button,
+        &widget,
+        &da,
+        zapf_dingbats(),
+        &mut making().budget(),
+    )?;
     let forms = [
         (Slot::Normal, Some(on)),
         (Slot::NormalOff, off),

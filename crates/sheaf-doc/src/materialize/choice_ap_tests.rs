@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::pdf::{
-    Dictionary, LazyPdf, Object, ObjectId, Stream, StreamExt, XrefKind, dictionary, literal, text,
+    Budget, Dictionary, LazyPdf, Object, ObjectId, Stream, StreamExt, XrefKind, dictionary,
+    literal, text,
 };
 
 use super::append_tests::{appended_in_place, written};
@@ -444,7 +445,7 @@ fn what_no_font_draws_leaves_a_choice_with_no_appearance() {
 
 /// A list box whose model holds more options than sheaf reads of an
 /// `/Opt` (a model edited by hand: the reader takes none so long) is
-/// unmade as `limit:items`, its widget with no `/AP`.
+/// unmade as `budget:work`, its widget with no `/AP`.
 #[test]
 fn a_list_box_past_sheaf_s_items_is_unmade() {
     let mut f = Form::new(1);
@@ -478,7 +479,7 @@ fn a_list_box_past_sheaf_s_items_is_unmade() {
     assert!(ap_dict(&lazy(&out.bytes, None), l).is_none());
     let unmade: Vec<&String> = said.iter().filter(|w| w.contains("appearance")).collect();
     assert_eq!(unmade.len(), 1, "{said:?}");
-    assert!(unmade[0].contains("(limit:items)"), "{said:?}");
+    assert!(unmade[0].contains("(budget:work)"), "{said:?}");
 }
 
 /// A choice field of two kid widgets, on two pages: each is made, its own
@@ -590,12 +591,13 @@ fn family_selects(bytes: &[u8], name: &str) -> (Vec<usize>, usize) {
     let pdf = src.pdf();
     let unkept = Unkept::default();
     let objects = Objects::new(pdf, &unkept);
-    let limits = family::Limits::DEFAULT;
-    let form = (family::read(objects, pdf.catalog().unwrap(), &limits).unwrap()).expect("a form");
+    let mut budget = Budget::default();
+    let form =
+        (family::read(objects, pdf.catalog().unwrap(), &mut budget).unwrap()).expect("a form");
     let (_, field) = (form.terminals())
         .find(|(i, _)| form.full_name(*i).as_deref() == Some(name))
         .unwrap_or_else(|| panic!("the family reads no {name}"));
-    let choice = family::field_choice(field, objects, &limits).expect("a choice");
+    let choice = family::field_choice(field, objects, &mut budget).expect("a choice");
     let list = choice.list().expect("a list box");
     let mut selected = list.selected.to_vec();
     selected.sort_unstable();

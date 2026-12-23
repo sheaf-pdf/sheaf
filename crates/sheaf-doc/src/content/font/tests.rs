@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::pdf::{Dictionary, Document as Pdf, Object, Stream, StreamExt, Value, dictionary};
+use crate::pdf::{
+    Dictionary, Document as Pdf, Object, Rules, Stream, StreamExt, Value, dictionary,
+};
 
 use super::*;
 use crate::content::{Objects, Unkept};
@@ -304,12 +306,11 @@ fn type1_over(program: Vec<u8>) -> Font {
         "Widths" => vec![600.into()],
         "FontDescriptor" => descriptor,
     };
-    let mut budget = Limits::DEFAULT.content.decompressed;
-    let lim = Limits::DEFAULT.fonts();
+    let mut budget = Limits::DEFAULT.content.bounds().budget();
     Font::read(
         Objects::new(&pdf, &Unkept::default()),
         &font,
-        &lim,
+        Rules::Pdfium,
         &mut budget,
         &mut (),
     )

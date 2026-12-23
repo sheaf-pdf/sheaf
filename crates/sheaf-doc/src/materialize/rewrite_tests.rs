@@ -633,6 +633,72 @@ fn rotated(path: &Path) -> Document {
     model
 }
 
+/// A one-page file whose page is object `at`, listed by a cross-reference
+/// stream of a few rows.
+fn sparse(at: u32) -> Vec<u8> {
+    let mut out = b"%PDF-1.5\n".to_vec();
+    let mut rows = vec![0, 0, 0, 0, 0, 0, 0];
+    let mut row = |out: &Vec<u8>| {
+        rows.push(1);
+        rows.extend_from_slice(&(out.len() as u32).to_be_bytes());
+        rows.extend_from_slice(&[0, 0]);
+    };
+    let pages = format!("<< /Type /Pages /Kids [{at} 0 R] /Count 1 >>");
+    let objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, &pages),
+        (
+            at,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        ),
+    ];
+    for (n, body) in objects {
+        row(&out);
+        out.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    row(&out);
+    let start = out.len();
+    let head = format!(
+        "{} 0 obj\n<< /Type /XRef /Size {} /Index [0 3 {at} 2] /W [1 4 2] /Root 1 0 R \
+         /Length {} >>\nstream\n",
+        at + 1,
+        at + 2,
+        rows.len()
+    );
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(&rows);
+    out.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// A Rewrite that keeps a file's numbers lists each number to the last. A
+/// small file with an object numbered past the 2^20 rows it would be read
+/// for is written with a table, and opens again, its page at its number;
+/// one within them keeps its cross-reference stream.
+#[test]
+fn a_rewrite_of_a_sparsely_numbered_file_opens_again() {
+    let dir = tempdir();
+    for (at, kind) in [
+        (1_000_000, crate::pdf::XrefKind::Stream),
+        (1_100_000, crate::pdf::XrefKind::Table),
+    ] {
+        let path = dir.join(format!("{at}.pdf"));
+        std::fs::write(&path, sparse(at)).unwrap();
+        let out = dir.join(format!("{at}-saved.pdf"));
+        rewrite_to_path(&rotated(&path), &out).unwrap();
+        let src = Store::new()
+            .open(
+                std::fs::read(&out).unwrap().into(),
+                BlobKind::file(&out, None),
+            )
+            .unwrap();
+        assert_eq!(src.xref().kind, kind, "{at}");
+        let page = src.pdf().get_dictionary(ObjectId::new(at, 0)).unwrap();
+        assert_eq!(page.get(b"Rotate").and_then(Object::as_integer), Some(90));
+        assert_eq!(src.page_count(), 1, "{at}");
+    }
+}
+
 crate::both_ways!(
     a_stale_xrefstm_is_ignored,
     a_stale_xrefstm_is_ignored_appended: stale_xrefstm

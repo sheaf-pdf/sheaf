@@ -229,7 +229,7 @@ locks:
 
 # The crate boundaries CI holds: sheaf-image pixels only, sheaf-util byte
 # helpers, sheaf-edit types only (and building for WASI).
-[doc("The crate boundaries CI holds (sheaf-image, sheaf-util, sheaf-edit)")]
+[doc("The crate boundaries CI holds (sheaf-image, sheaf-util, sheaf-edit, the PDF layer)")]
 [group('ci')]
 boundaries:
     #!/usr/bin/env bash
@@ -242,11 +242,7 @@ boundaries:
     bad=$(cargo tree -p sheaf-edit -e normal --prefix none | awk '{print $1}' | sort -u \
       | grep -E '^sheaf-' | grep -vx 'sheaf-edit' || true)
     [ -z "$bad" ] || { echo "sheaf-edit depends on: $bad"; exit 1; }
-    for pkg in pdf-objects pdf-filters pdf-crypt pdf-structure pdf-content-streams pdf-fonts pdf-gfx pdf-forms pdf-semantics pdfs pdf-raster pdf-images; do
-      bad=$(cargo tree --workspace -e all -i "$pkg" --prefix depth 2>/dev/null | awk '/^1sheaf-/ {print $1}' | sed 's/^1//' | sort -u \
-        | grep -vx 'sheaf-doc' || true)
-      [ -z "$bad" ] || { echo "crates outside sheaf-doc depend on $pkg directly: $bad"; exit 1; }
-    done
+    scripts/check-pdf-boundary.sh
     lopdf_present=$(cargo tree --workspace -e all --prefix none | awk '{print $1}' | grep -x 'lopdf' || true)
     [ -z "$lopdf_present" ] || { echo "lopdf is still in the dependency tree"; exit 1; }
     insecure=$(cargo tree --workspace -e normal -f '{p} {f}' | grep -F 'insecure-test-writer' || true)
@@ -527,7 +523,8 @@ glyph-dump out:
 # form, marked range and string shown, by the fields it names, in the
 # state it's in, but a show's string and glyphs, which glyph-dump has);
 # one of the page written again; `ok` or the class of what failed
-# (`content`, `form-stream`, `limit:<cap>`, `not-finite`, `unwritable:<why>`,
+# (`content`, `form-stream`, `limit:<cap>`, `budget:<which>`, `not-finite`,
+# `unwritable:<why>`,
 # `unreadable:<why>`, `damaged` where forms are drawn through a damaged
 # object, `page-stream`, `capped-inline`, `other`; `encode:` and one of
 # those where only writing it again did; `unread` or `unopened` where

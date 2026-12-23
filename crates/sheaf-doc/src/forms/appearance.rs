@@ -8,7 +8,7 @@
 //! source's `/DR` (`read_font`, through
 //! [`Source::field_font`](crate::Source::field_font), and [`font`]); the
 //! name the appearance gives that font ([`font_res_id`], [`font_res`]); the
-//! caps it's made under ([`limits`]); and the making ([`make`]), which is
+//! bounds it's made within ([`making`]); and the making ([`make`]), which is
 //! pdf-forms': its `/DA` parser, encoders, layout, borders, `/MK /R` and
 //! `/Tx BMC`, text in runs of the field's font and sheaf's fallback
 //! font ([`Fallback`](crate::content::Fallback), M10 slice 7) for what the
@@ -39,10 +39,10 @@ use crate::model::{DocState, FieldNode, Widget};
 use crate::pdf::annots::Cap as AnnotsCap;
 use crate::pdf::content::{Color, Res, ResBody, ResId};
 use crate::pdf::fonts::Std14;
-use crate::pdf::forms::{Appearance, Cap, Error, FieldFont, Limits, Quadding, Unmade, WidgetLook};
+use crate::pdf::forms::{self, Appearance, Cap, Error, FieldFont, Quadding, Unmade, WidgetLook};
 use crate::pdf::gfx::{BoxBorder, BoxBorderStyle, DefaultAppearance};
-use crate::pdf::{ObjectId, Why};
-use crate::source::{FieldFontRead, Source};
+use crate::pdf::{Bounds, BudgetExhausted, ObjectId, Why};
+use crate::source::{FieldFontRead, Limits, Source};
 use crate::store::BlobId;
 
 mod choice;
@@ -143,16 +143,19 @@ impl Frame {
     /// The font name its `/DA` gives (`Tf`), parsed as [`make`] parses it:
     /// none where it names none, and the text is drawn in Helvetica.
     pub fn font_name(&self) -> Option<Vec<u8>> {
-        self.da(&limits()).font_name
+        self.da().font_name
     }
 
-    /// Its `/DA` parsed as pdf-forms parses one under `limits`: none, or
-    /// one that doesn't parse, is the empty one, which draws in Helvetica
-    /// at an automatic size.
-    fn da(&self, limits: &Limits) -> DefaultAppearance {
+    /// Its `/DA` parsed as pdf-forms parses one, within what a page's
+    /// content is read within: none, or one that doesn't parse, is the
+    /// empty one, which draws in Helvetica at an automatic size.
+    fn da(&self) -> DefaultAppearance {
         match self.da.is_empty() {
             true => DefaultAppearance::default(),
-            false => DefaultAppearance::parse(&self.da, &limits.annots.content).unwrap_or_default(),
+            false => {
+                let mut budget = Limits::DEFAULT.content.bounds().budget();
+                DefaultAppearance::parse(&self.da, &mut budget).unwrap_or_default()
+            }
         }
     }
 
@@ -356,8 +359,8 @@ pub struct DaFont {
     pub res: Res,
 }
 
-/// `look`'s appearance, a form for each slot of its widget's `/AP`, under
-/// [`limits`]: a text field's widget's, its `/N` alone (`text`), in the
+/// `look`'s appearance, a form for each slot of its widget's `/AP`, within
+/// [`making`]: a text field's widget's, its `/N` alone (`text`), in the
 /// font its `/DA` names and the fallback font ([`Fallback::SANS`]) for
 /// what that can't draw; a check box's or radio button's, its on state's
 /// and `Off`'s normal and down forms (`toggle`), the mark in ZapfDingbats;
@@ -480,48 +483,34 @@ pub fn missing(st: &DocState, aid: AnnotId) -> bool {
     }
 }
 
-/// The caps a widget's appearance and its font are made and read under:
-/// pdf-forms' defaults, with each sheaf has a cap for from sheaf's
-/// ([`crate::source::Limits::DEFAULT`]): references followed as deep as
-/// sheaf's reader follows them; a widget's caps as sheaf reads an
-/// annotation (`source::annots::limits`), among them the one a
-/// `/DA` is parsed under; the text as long as a value sheaf reads
-/// (`FormLimits::text`), a list box's options together too; a list box's
-/// options shown from its top as many as sheaf reads of an `/Opt`
-/// (`FormLimits::items`); a comb field's cells as many as sheaf lays out
-/// ([`MAX_LAYOUT_LEN`](super::read::MAX_LAYOUT_LEN)); a font read under
-/// sheaf's font caps ([`Limits::fonts`](crate::source::Limits::fonts)),
-/// its streams decompressed within what a page's content and its fonts
-/// may decompress to. The tree's caps (`fields`, `depth`) are the family's
-/// read layer's, which only tests call.
-pub fn limits() -> Limits {
-    let ours = crate::source::Limits::DEFAULT;
-    let mut limits = Limits::DEFAULT;
-    limits.hops = ours.reader.max_depth;
-    limits.annots = crate::source::annots::limits();
-    limits.text = ours.forms.text;
-    limits.items = ours.forms.items;
-    limits.comb_cells = super::read::MAX_LAYOUT_LEN as usize;
-    limits.fonts = ours.fonts();
-    limits.font_budget = ours.content.decompressed;
-    limits
+/// What one widget's appearance is made within, of the text it shows: as
+/// many bytes of it as the longest value sheaf reads (`FormLimits::text`),
+/// a list box's options shown and a push button's captions together; and
+/// as many options shown, from a list box's top, as sheaf reads of an
+/// `/Opt` (`FormLimits::items`). pdf-forms charges a text's bytes to a
+/// budget's memory and each option to its work before it lays anything
+/// out, so past either there's no appearance ([`Unmade::Budget`]).
+pub fn making() -> Bounds {
+    let ours = Limits::DEFAULT.forms;
+    Bounds::DEFAULT
+        .with_stream_bytes(ours.text)
+        .with_memory(ours.text)
+        .with_work(ours.items as u64)
 }
 
 /// The font a field whose `/DA` names `name` is drawn in, read from `src`:
 /// its form's `/DR /Font` entry of that name, found from the catalog and
 /// read by pdf-forms (`FieldFont::find_in_catalog`: the walk to
 /// `/AcroForm /DR /Font` is the family's, as its own reading of a form
-/// walks it) under [`limits`]; the standard 14 font the name falls back to
+/// walks it) within what a page's content and its fonts are read within
+/// ([`ContentLimits::bounds`](crate::source::ContentLimits::bounds)); the standard 14 font the name falls back to
 /// where `/DR` has none, or the source no catalog. An error where what it
 /// reads is locked, past a reader's cap, or the font past its budget.
 pub(crate) fn read_font(src: &Source, name: &[u8]) -> Result<FieldFont, Error> {
-    let limits = limits();
+    let mut budget = Limits::DEFAULT.content.bounds().budget();
     let unkept = Unkept::default();
     let objects = Objects::new(src.pdf(), &unkept);
-    match src.pdf().catalog() {
-        Ok(catalog) => FieldFont::find_in_catalog(objects, catalog, name, &limits, &mut ()),
-        Err(_) => FieldFont::find(objects, None, name, &limits, &mut ()),
-    }
+    forms::font(objects, src.pdf().catalog().ok(), name, &mut budget)
 }
 
 /// The font a widget whose `/DA` names `name` ([`Frame::font_name`]) is
@@ -617,8 +606,11 @@ pub fn unmade_kind(why: &Unmade) -> String {
         Unmade::NotChoice => "not-choice".into(),
         Unmade::UnencodableOption { .. } => "unencodable-option".into(),
         Unmade::FontNotBindable => "font-not-bindable".into(),
-        Unmade::Unreadable(u) => format!("unreadable:{}", why_kind(u.why)),
-        _ => "other".into(),
+        why => match (why.budget(), why.unreadable()) {
+            (Some(spent), _) => format!("budget:{}", budget_kind(spent)),
+            (_, Some(u)) => format!("unreadable:{}", why_kind(u.why)),
+            _ => "other".into(),
+        },
     }
 }
 
@@ -629,8 +621,18 @@ pub fn unmade_kind(why: &Unmade) -> String {
 pub fn error_kind(e: &Error) -> String {
     match e {
         Error::Limit(cap) => format!("limit:{}", cap_kind(*cap)),
+        Error::Budget(spent) => format!("budget:{}", budget_kind(spent)),
         Error::Unreadable(u) => format!("unreadable:{}", why_kind(u.why)),
         _ => "other".into(),
+    }
+}
+
+/// What of a budget ran out, by name.
+fn budget_kind(spent: &BudgetExhausted) -> &'static str {
+    match spent {
+        BudgetExhausted::Memory { .. } => "memory",
+        BudgetExhausted::Work { .. } => "work",
+        _ => "other",
     }
 }
 
@@ -638,12 +640,8 @@ pub fn error_kind(e: &Error) -> String {
 /// under, as `annots:` and that cap's name.
 fn cap_kind(cap: Cap) -> String {
     match cap {
-        Cap::Fields => "fields".into(),
-        Cap::Items => "items".into(),
         Cap::Annots(cap) => format!("annots:{}", annots_cap_kind(cap)),
-        Cap::Text => "text".into(),
         Cap::CombCells => "comb-cells".into(),
-        Cap::FontBudget => "font-budget".into(),
         _ => "other".into(),
     }
 }
@@ -651,11 +649,9 @@ fn cap_kind(cap: Cap) -> String {
 /// A cap of pdf-annots', by name.
 fn annots_cap_kind(cap: AnnotsCap) -> &'static str {
     match cap {
-        AnnotsCap::AnnotsPerPage => "annots-per-page",
         AnnotsCap::ActionChain => "action-chain",
-        AnnotsCap::Quads => "quads",
-        AnnotsCap::Points => "points",
         AnnotsCap::DestTree => "dest-tree",
+        AnnotsCap::PageDepth => "page-depth",
         _ => "other",
     }
 }
@@ -666,6 +662,7 @@ fn why_kind(why: Why) -> &'static str {
         Why::Damaged => "damaged",
         Why::Limit => "limit",
         Why::Capped => "capped",
+        Why::Bounds => "bounds",
         Why::Locked => "locked",
         Why::Source => "source",
         Why::Filter => "filter",

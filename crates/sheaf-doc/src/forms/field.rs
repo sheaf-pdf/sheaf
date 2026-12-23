@@ -412,9 +412,8 @@ pub struct Mk {
     /// `/AC`: a push button's down caption.
     pub down: Option<String>,
     /// `/TP`: where a push button's caption goes beside its icon, 0 the
-    /// caption alone, 1 the icon alone: an integer, or a real taken toward
-    /// 0, its low 32 bits, as the family reads it; none where it's
-    /// neither.
+    /// caption alone, 1 the icon alone, as PDFium's `GetInteger` has it (0
+    /// for what's no number); none where there's none.
     pub text_position: Option<i32>,
     /// `/I` is a stream: a push button's normal icon, which sheaf doesn't
     /// draw.

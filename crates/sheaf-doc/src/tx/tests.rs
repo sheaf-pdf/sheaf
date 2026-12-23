@@ -1141,7 +1141,7 @@ fn blank_and_image_pages_are_memory_sources() {
     assert!(invalid(tx.check(&blank(0))));
     // More blank pages than a file opens with: refused by a check and by
     // applying, before any is made.
-    let most = crate::source::Limits::DEFAULT.page_tree.pages as u32;
+    let most = crate::pdf::semantics::pages::PAGES as u32;
     let held = store.bytes();
     assert!(invalid(tx.check(&blank(most + 1))));
     let applied = tx.apply(blank(most + 1), &NoProgress);

@@ -628,14 +628,13 @@ mod tests {
                 .unwrap()
                 .eq_value(&Object::from(reals()))
         );
-        let lim = crate::source::Limits::DEFAULT.content.family();
+        let budget = crate::source::Limits::DEFAULT.content.bounds().budget();
         let content = again.get_page_content(page);
         let operands: Vec<Object> =
-            crate::content::operations(&content, &crate::content::ResCx::none(), &lim)
+            crate::content::operations(&content, &crate::content::ResCx::none(), budget)
                 .flat_map(|op| {
                     let op = op.unwrap();
-                    let read: Vec<Object> =
-                        op.operands().map(|o| o.object(&lim).unwrap()).collect();
+                    let read: Vec<Object> = op.operands().map(|o| o.object().unwrap()).collect();
                     read
                 })
                 .collect();

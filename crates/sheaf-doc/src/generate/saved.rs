@@ -449,7 +449,7 @@ fn rebind(src: &Source, blocks: &[Block], subtype: &[u8]) -> Option<ObjectId> {
             .decompressed_content_with_limit(lim.content.decompressed)
             .ok()?;
         let mut name = None;
-        for op in operations(&data, &ResCx::none(), &lim.content.family()) {
+        for op in operations(&data, &ResCx::none(), lim.content.bounds().budget()) {
             let op = op.ok()?;
             if op.name() == b"Do" {
                 name = op.arg(0).and_then(|o| o.name());

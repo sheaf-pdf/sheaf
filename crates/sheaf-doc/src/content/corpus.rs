@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::Instant;
 
-use crate::pdf::{Object, ObjectId, StreamExt};
+use crate::pdf::{Budget, BudgetExhausted, Object, ObjectId, StreamExt, Why};
 
 use super::interp::{
     Cap, EncodedPage, Error, Event, GfxError, ImageOf, Kind, Mark, MarkProps, Matrix, Opts, Rect,
@@ -23,7 +23,7 @@ use super::interp::{
 use super::tests::blank;
 use super::*;
 use crate::forms::corpus::{Corpus, Entry, each_entry};
-use crate::pdf::Why;
+use crate::pdf::content::CodedEnds;
 use crate::pdf::gfx::{ActiveColorSpace, BlendState, RenderingIntent, SoftMask, SoftMaskKind};
 use crate::source::Limits;
 use crate::store::{BlobKind, Store};
@@ -146,12 +146,17 @@ fn xobject(src: &crate::store::Src, resources: Option<&Object>, name: &[u8]) -> 
     xobjects.as_dict()?.get(name)?.as_reference()
 }
 
+/// What one reading of content may spend, under sheaf's limits.
+fn budget() -> Budget {
+    LIM.content.bounds().budget()
+}
+
 /// Where `s`'s tokens, read with `res`, don't tile it: an error, a
 /// token out of order, or something between or after them that isn't
 /// white-space or a comment.
 fn untiled(s: &[u8], res: &ResCx) -> Option<String> {
     let mut at = 0;
-    for token in tokens(s, res, &LIM.content.family()) {
+    for token in tokens(s, res, budget()) {
         let r = match token {
             Ok((r, _)) => r,
             Err(e) => return Some(e.to_string()),
@@ -179,8 +184,7 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
     let mut forms_seen = HashSet::new();
     let known = DrawnForms::default();
     let fonts = Fonts::for_text();
-    // Content is read with pdf-content-streams' limits.
-    let cs = &LIM.content.family();
+    let ends = CodedEnds::default();
     for (i, page) in src.pages().iter().enumerate() {
         out.pages += 1;
         let at = format!("{} page {}", entry.path, i + 1);
@@ -215,7 +219,7 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
                 stream.decompressed_content().unwrap()
             })
             .collect();
-        match splice(concat, &res, cs, &[]) {
+        match splice(concat, &res, ends, &[], &mut budget()) {
             Ok(streams) => {
                 for (n, (stream, own)) in streams.iter().zip(&own).enumerate() {
                     if **stream != **own || concat.stream(n) != own {
@@ -232,7 +236,7 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
             .unwrap()
             .len();
         // The forms it draws, each once a file.
-        let names = names_used(concat, &res, cs, &[]).unwrap();
+        let names = names_used(concat, &res, ends, &[], &mut budget()).unwrap();
         for name in names.of(ResKind::XObject) {
             let Some(id) = xobject(&src, resources, name) else {
                 continue;
@@ -266,7 +270,7 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
                 continue;
             }
             let one = Concat::new(&[&data]);
-            match splice(&one, &res, cs, &[]) {
+            match splice(&one, &res, ends, &[], &mut budget()) {
                 Ok(streams) if *streams[0] == *data => {}
                 Ok(_) => out.changed.push(at),
                 Err(e) => out.unread.push(format!("{at}: {e}")),
@@ -281,22 +285,23 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
                         out.acrobat_found.insert(p.kind);
                     }
                     let cuts = p.cuts(concat, &res, LIM).unwrap();
-                    let made = splice(concat, &res, cs, &cuts).is_ok();
+                    let made = splice(concat, &res, ends, &cuts, &mut budget()).is_ok();
                     *out.splices.entry((p.origin, made)).or_default() += 1;
                     if p.origin == PagOrigin::Acrobat && !made {
                         out.acrobat_refused.push(format!("{at}: {:?}", p.kind));
                     }
                     let range = blocks.marked.iter().find(|m| m.span == p.span);
                     let inline = range.is_some_and(|m| m.list.is_some() && !m.named);
-                    let made = match without_keys(concat, &res, cs, p.span, &[b"Type"]) {
-                        Ok(_) => true,
-                        Err(e) => {
-                            if inline {
-                                out.unrewritable.push(format!("{at}: {e}"));
+                    let made =
+                        match without_keys(concat, &res, ends, p.span, &[b"Type"], &mut budget()) {
+                            Ok(_) => true,
+                            Err(e) => {
+                                if inline {
+                                    out.unrewritable.push(format!("{at}: {e}"));
+                                }
+                                false
                             }
-                            false
-                        }
-                    };
+                        };
                     *out.rewrites.entry((inline, made)).or_default() += 1;
                 }
                 // What a filter or a generator's `replaces` selects.
@@ -309,7 +314,7 @@ fn read_file(corpus: &Corpus, entry: &Entry) -> Outcome {
                     let cuts: Vec<SpanAcross> = (blocks.selected(&kinds, &origins))
                         .flat_map(|p| p.cuts(concat, &res, LIM).unwrap())
                         .collect();
-                    if let Err(e) = splice(concat, &res, cs, &cuts) {
+                    if let Err(e) = splice(concat, &res, ends, &cuts, &mut budget()) {
                         out.unstrippable.push(format!("{at}, {kinds:?}: {e}"));
                     }
                 }
@@ -825,9 +830,9 @@ fn dump_file(corpus: &Corpus, path: &str, full: bool) -> Vec<String> {
             Ok(bag) => bag_records(&mut records, &bag),
             Err(e) => why.push(format!("text bag: {e}")),
         }
-        let family = LIM.content.family();
-        let names = (res_cx(src.pdf(), resources, LIM).ok())
-            .and_then(|res| names_used(concat, &res, &family, &[]).ok());
+        let names = (res_cx(src.pdf(), resources, LIM).ok()).and_then(|res| {
+            names_used(concat, &res, CodedEnds::default(), &[], &mut budget()).ok()
+        });
         let forms: BTreeSet<ObjectId> = (names.iter())
             .flat_map(|names| names.of(ResKind::XObject))
             .filter_map(|name| xobject(&src, resources, name))
@@ -1456,7 +1461,8 @@ fn event_records(r: &mut EventRecords, event: &Event<'_>) {
 /// damaged object where forms are drawn, sheaf's rule, is `damaged`, and
 /// pdf-gfx's errors are named as it names them: content whose tokens stop
 /// or is past one of content's caps is `content`, a form whose stream
-/// doesn't decode `form-stream`, a cap `limit:<cap>`, geometry past an
+/// doesn't decode `form-stream`, a cap `limit:<cap>`, a budget
+/// that ran out `budget:<which>`, geometry past an
 /// `f32` `not-finite`, an operator that can't be written again
 /// `unwritable:<why>`, an object that doesn't read for a reason that
 /// isn't the file's `unreadable:<why>`, a page stream that wasn't decoded
@@ -1471,6 +1477,8 @@ fn interp_class(e: &Error) -> String {
         GfxError::Content { .. } => "content".into(),
         GfxError::FormStream { .. } => "form-stream".into(),
         GfxError::Limit(cap) => format!("limit:{}", cap_name(*cap)),
+        GfxError::Budget(BudgetExhausted::Memory { .. }) => "budget:memory".into(),
+        GfxError::Budget(BudgetExhausted::Work { .. }) => "budget:work".into(),
         GfxError::NotFinite => "not-finite".into(),
         GfxError::Unwritable { why, .. } => format!("unwritable:{}", unwritable_name(*why)),
         GfxError::Unreadable(unreadable) => format!("unreadable:{}", why_name(unreadable.why)),
@@ -1482,13 +1490,8 @@ fn interp_class(e: &Error) -> String {
 
 fn cap_name(cap: Cap) -> &'static str {
     match cap {
-        Cap::Operators => "operators",
-        Cap::Glyphs => "glyphs",
-        Cap::Interpreted => "interpreted",
-        Cap::Segments => "segments",
         Cap::States => "states",
         Cap::Marked => "marked",
-        Cap::Decompressed => "decompressed",
         _ => "other",
     }
 }
@@ -1507,6 +1510,7 @@ fn why_name(why: Why) -> &'static str {
     match why {
         Why::Damaged => "damaged",
         Why::Capped => "capped",
+        Why::Bounds => "bounds",
         Why::Locked => "locked",
         Why::Source => "source",
         Why::Limit => "limit",
@@ -1932,7 +1936,7 @@ fn refusal(e: &SpliceError) -> u64 {
         SpliceError::Unsafe(_) => 4,
         SpliceError::List(_) => 5,
         SpliceError::Capped(_) => 6,
-        SpliceError::Reads { .. } => 7,
+        SpliceError::Budget(_) => 7,
         _ => 255,
     }
 }
@@ -1972,7 +1976,7 @@ struct ContentRead {
 
 /// The content dump's columns 3 to 11 for `content`, drawn with
 /// `resources` from `objects`' objects, as sheaf reads it, by
-/// pdf-content-streams under [`ContentLimits::family`](crate::source::ContentLimits::family),
+/// pdf-content-streams within [`ContentLimits::bounds`](crate::source::ContentLimits::bounds),
 /// with the color spaces [`res_cx`] counts and the lists [`properties`]
 /// reads:
 /// 3. `ok`, or the class of what stopped its tokens ([`syntax_class`]), or
@@ -2001,7 +2005,7 @@ fn content_columns<R: ReadObjects>(
     resources: Option<&Object>,
     (at, full): (&str, bool),
 ) -> ContentRead {
-    let lim = &LIM.content.family();
+    let ends = CodedEnds::default();
     let s = content.bytes();
     let Ok(res) = res_cx(objects, resources, LIM) else {
         let dashes = ["-"; 7].join("\t");
@@ -2015,7 +2019,7 @@ fn content_columns<R: ReadObjects>(
     let (mut read_tokens, mut operands) = (Records::new(full), Records::new(full));
     let (mut count, mut operators, mut read) = (0usize, 0usize, 0usize);
     let mut class = "ok";
-    for token in tokens(s, &res, lim) {
+    for token in tokens(s, &res, budget()) {
         let (r, tok) = match token {
             Ok(token) => token,
             Err(e) => {
@@ -2051,7 +2055,7 @@ fn content_columns<R: ReadObjects>(
                 } else if operand.starts_with(b"<<") {
                     read += 1;
                     operands.begin("dict");
-                    operands.object("object", object(operand, lim).as_ref());
+                    operands.object("object", object(operand).as_ref());
                     operands.end();
                 }
             }
@@ -2059,11 +2063,11 @@ fn content_columns<R: ReadObjects>(
         read_tokens.end();
     }
     let read_tokens = read_tokens.finish(&format!("{at}: tokens"));
-    let counted = match balance(content, &res, lim) {
+    let counted = match balance(content, &res, ends, &mut budget()) {
         Ok(b) => format!("{},{}", b.net, b.min_prefix),
         Err(_) => "-".into(),
     };
-    let names = names_used(content, &res, lim, &[]).ok();
+    let names = names_used(content, &res, ends, &[], &mut budget()).ok();
     let used = match &names {
         Some(names) => {
             let mut r = Records::new(full);
@@ -2078,7 +2082,7 @@ fn content_columns<R: ReadObjects>(
         None => "-".into(),
     };
     let lists = properties(objects, resources);
-    let ranges = match crate::pdf::content::marked(content, &lists, &res, lim) {
+    let ranges = match crate::pdf::content::marked(content, &lists, &res, ends, &mut budget()) {
         Ok(found) => {
             let mut r = Records::new(full);
             for m in &found {
@@ -2218,10 +2222,10 @@ fn written_column<R: ReadObjects>(
     (at, full): (&str, bool),
 ) -> String {
     let concat = content.concat();
-    let cs = &LIM.content.family();
+    let ends = CodedEnds::default();
     let mut r = Records::new(full);
     r.begin("nothing");
-    match splice(concat, res, cs, &[]) {
+    match splice(concat, res, ends, &[], &mut budget()) {
         Ok(streams) => {
             r.number("made", 1);
             r.number("streams", streams.len() as u64);
@@ -2255,17 +2259,20 @@ fn written_column<R: ReadObjects>(
                 for &cut in &cuts {
                     r.span("cut", cut);
                 }
-                let spliced = splice(concat, res, cs, &cuts);
+                let spliced = splice(concat, res, ends, &cuts, &mut budget());
                 made += usize::from(spliced.is_ok());
                 spliced_records(&mut r, spliced.map(Some));
             }
             Err(e) => r.bytes("stopped", Some(syntax_class(e.kind).as_bytes())),
         }
-        match without_keys(concat, res, cs, p.span, &[b"Type"]) {
+        match without_keys(concat, res, ends, p.span, &[b"Type"], &mut budget()) {
             Ok(Some(rewrite)) => {
                 r.number("rewrite", 2);
                 let nothing = Spliced::default();
-                spliced_records(&mut r, nothing.streams(concat, res, cs, &[rewrite]));
+                spliced_records(
+                    &mut r,
+                    nothing.streams(concat, res, ends, &[rewrite], &mut budget()),
+                );
             }
             Ok(None) => r.number("rewrite", 1),
             Err(e) => {
@@ -2296,7 +2303,10 @@ fn written_column<R: ReadObjects>(
             Ok(cuts) => {
                 let cuts: Vec<SpanAcross> = cuts.into_iter().flatten().collect();
                 r.number("cuts", cuts.len() as u64);
-                spliced_records(&mut r, splice(concat, res, cs, &cuts).map(Some));
+                spliced_records(
+                    &mut r,
+                    splice(concat, res, ends, &cuts, &mut budget()).map(Some),
+                );
             }
             Err(e) => r.bytes("stopped", Some(syntax_class(e.kind).as_bytes())),
         }

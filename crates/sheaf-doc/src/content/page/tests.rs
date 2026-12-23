@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::pdf::fonts::Font;
-use crate::pdf::{Document, deflate, dictionary};
+use crate::pdf::{Bounds, Budget, BudgetExhausted, Document, Rules, deflate, dictionary};
 
 /// What stream 3 decodes to.
 const PROGRAM: &[u8] = b"a font's program, which a reader mustn't hold once the font is read";
@@ -102,7 +102,7 @@ fn a_stream_s_dictionary_is_lent_and_its_data_isn_t_kept() {
     let unkept = Unkept::default();
     let objects = Objects::new(&pdf, &unkept);
 
-    let lent = objects.resolve(id(3)).expect("stream 3");
+    let lent = objects.resolve(id(3)).unwrap().expect("stream 3");
     assert_eq!(marker(lent), Some(7));
     assert!(!pdf.is_read(id(3)), "peeking kept the stream");
     assert!(matches!(pdf.peek(id(3)), Ok(Some(Cow::Owned(_)))));
@@ -120,7 +120,7 @@ fn a_stream_s_dictionary_is_lent_and_its_data_isn_t_kept() {
     assert!(!pdf.is_read(id(3)), "decoding kept the stream");
 
     // The same object every time it's asked for, read once.
-    assert!(std::ptr::eq(lent, objects.resolve(id(3)).unwrap()));
+    assert!(std::ptr::eq(lent, objects.resolve(id(3)).unwrap().unwrap()));
     assert!(!pdf.is_read(id(3)));
 }
 
@@ -132,14 +132,14 @@ fn what_s_kept_is_lent_as_kept() {
     let unkept = Unkept::default();
     let objects = Objects::new(&pdf, &unkept);
 
-    let plain = objects.resolve(id(7)).expect("dictionary 7");
+    let plain = objects.resolve(id(7)).unwrap().expect("dictionary 7");
     assert!(plain.as_dict().is_some_and(|d| d.has(b"Plain")));
     assert!(pdf.is_kept(id(7)));
     assert!(std::ptr::eq(plain, pdf.get_object(id(7)).unwrap()));
 
     let kept = pdf.get_object(id(3)).unwrap();
     assert!(pdf.is_kept(id(3)));
-    let lent = objects.resolve(id(3)).unwrap();
+    let lent = objects.resolve(id(3)).unwrap().unwrap();
     assert!(std::ptr::eq(kept, lent));
     assert_eq!(&*objects.decoded(id(3), 1 << 20).unwrap(), PROGRAM);
 }
@@ -153,7 +153,10 @@ fn a_chain_of_references_is_followed() {
     let unkept = Unkept::default();
     let objects = Objects::new(&pdf, &unkept);
     for chained in [4, 5] {
-        assert_eq!(marker(objects.resolve(id(chained)).unwrap()), Some(7));
+        assert_eq!(
+            marker(objects.resolve(id(chained)).unwrap().unwrap()),
+            Some(7)
+        );
         assert_eq!(&*objects.decoded(id(chained), 1 << 20).unwrap(), PROGRAM);
     }
     assert!(!pdf.is_read(id(3)));
@@ -168,7 +171,7 @@ fn a_chain_of_references_is_followed() {
     let unkept = Unkept::default();
     let objects = Objects::new(&doc, &unkept);
     for at in [stream, first, second] {
-        assert_eq!(marker(objects.resolve(at).unwrap()), Some(7));
+        assert_eq!(marker(objects.resolve(at).unwrap().unwrap()), Some(7));
         assert_eq!(&*objects.decoded(at, 1 << 20).unwrap(), PROGRAM);
     }
 }
@@ -189,18 +192,19 @@ fn why_a_stream_doesn_t_decode() {
     assert_eq!(why(7, 1 << 20), Err((id(7), Why::Damaged)));
     assert_eq!(why(99, 1 << 20), Err((id(99), Why::Damaged)));
 
-    assert!(objects.resolve(id(99)).is_none());
+    assert!(objects.resolve(id(99)).unwrap().is_none());
     // The stream nothing decodes is still lent: its dictionary reads.
     assert!(
         objects
             .resolve(id(6))
+            .unwrap()
             .is_some_and(|o| o.as_stream().is_some())
     );
 
     let doc = Document::new();
     let unkept = Unkept::default();
     let objects = Objects::new(&doc, &unkept);
-    assert!(objects.resolve(id(1)).is_none());
+    assert!(objects.resolve(id(1)).unwrap().is_none());
     assert_eq!(
         objects.decoded(id(1), 1 << 20).map_err(|e| e.why),
         Err(Why::Damaged)
@@ -214,54 +218,33 @@ fn a_font_is_read_through_a_source_that_keeps_none_of_its_streams() {
     let pdf = lazy();
     let unkept = Unkept::default();
     let objects = Objects::new(&pdf, &unkept);
-    let dict = objects.resolve(id(8)).and_then(Object::as_dict).unwrap();
-    let limits = Limits::DEFAULT.fonts();
-    let mut budget = 1 << 20;
-    let font = Font::read(objects, dict, &limits, &mut budget, &mut ()).unwrap();
+    let dict = objects.resolve(id(8)).unwrap().unwrap().as_dict().unwrap();
+    let within = |memory: usize| Bounds::DEFAULT.with_memory(memory).budget();
+    let mut budget = within(1 << 20);
+    let font = Font::read(objects, dict, Rules::Pdfium, &mut budget, &mut ()).unwrap();
     assert_eq!(font.code_text(0x41).as_deref(), Some("sheaf"));
     assert_eq!(font.text(b"AA").as_deref(), Some("sheafsheaf"));
-    assert_eq!(budget, (1 << 20) - TO_UNICODE.len());
+    assert_eq!(budget.memory_used(), TO_UNICODE.len());
     assert!(!pdf.is_read(id(9)), "reading the font kept its /ToUnicode");
 
     // Past its budget, the font is too large: the limit is told as one.
-    let mut budget = TO_UNICODE.len() - 1;
-    let too_large = Font::read(objects, dict, &limits, &mut budget, &mut ());
-    assert!(matches!(too_large, Err(crate::pdf::fonts::Error::TooLarge)));
+    let mut budget = within(TO_UNICODE.len() - 1);
+    let too_large = Font::read(objects, dict, Rules::Pdfium, &mut budget, &mut ());
+    assert!(matches!(
+        too_large,
+        Err(crate::pdf::fonts::Error::Budget(
+            BudgetExhausted::Memory { .. }
+        ))
+    ));
 }
 
-/// pdf-fonts' limits are its defaults with content's as sheaf sets them,
-/// and a `/UseCMap` chain's cap is content's depth, as it was when sheaf
-/// read the chain itself.
-#[test]
-fn a_font_s_limits_are_the_family_s_with_sheaf_s_content_caps() {
-    let mut lim = Limits::DEFAULT;
-    assert_eq!(lim.fonts().cmaps, lim.content.depth);
-    lim.content.depth = 7;
-    lim.content.operands = 11;
-    let fonts = lim.fonts();
-    assert_eq!(fonts.content, lim.content.family());
-    assert_eq!(fonts.content.depth, 7);
-    assert_eq!(fonts.cmaps, 7);
-    let family = crate::pdf::fonts::Limits::DEFAULT;
-    assert_eq!(
-        (fonts.type1_work, fonts.font_fuel, fonts.glyph_fuel),
-        (family.type1_work, family.font_fuel, family.glyph_fuel)
-    );
-    assert_eq!(
-        (fonts.composite_glyphs, fonts.composite_depth),
-        (family.composite_glyphs, family.composite_depth)
-    );
-}
-
-/// A CMap's `/UseCMap` chain is read as far as content's depth and no
-/// further, whatever a caller sets it to: a chain within it is read
-/// whole, and one CMap more leaves the font's codes guessed, as sheaf's
+/// A CMap's `/UseCMap` chain is read as far as the 512 CMaps the family
+/// reads and no further: a chain within them is read whole, and one CMap
+/// more leaves the font's codes guessed, as sheaf's
 /// own reader left them.
 #[test]
-fn a_cmap_chain_is_cut_at_content_s_depth() {
-    let mut lim = Limits::DEFAULT;
-    lim.content.depth = 3;
-    let depth = lim.content.depth;
+fn a_cmap_chain_is_cut_at_its_cap() {
+    let depth = 512;
     let guessed = |chain: usize| {
         let mut doc = Document::new();
         // Those it uses take nothing, so what's guessed is only the cut.
@@ -285,12 +268,11 @@ fn a_cmap_chain_is_cut_at_content_s_depth() {
             "Encoding" => cmap,
             "DescendantFonts" => vec![Object::from(descendant)],
         };
-        let limits = lim.fonts();
         let font = Font::read(
             Objects::new(&doc, &Unkept::default()),
             &font,
-            &limits,
-            &mut (1 << 20),
+            Rules::Pdfium,
+            &mut Budget::default(),
             &mut (),
         )
         .unwrap();
@@ -358,7 +340,7 @@ fn a_stream_whose_data_doesn_t_read_is_lent_the_same_kept_or_not() {
         let unkept = Unkept::default();
         let objects = Objects::new(pdf, &unkept);
         (
-            objects.resolve(stream).and_then(marker),
+            objects.resolve(stream).unwrap().and_then(marker),
             (objects.decoded(stream, 1 << 20))
                 .map(|data| data.len())
                 .map_err(|e| e.why),
@@ -559,7 +541,7 @@ fn a_source_s_failure_keeps_its_reason() {
     let unkept = Unkept::default();
     let objects = Objects::new(&pdf, &unkept);
     let reason = |id: ObjectId| {
-        let told = (objects.try_resolve(id))
+        let told = (objects.resolve(id))
             .map(|o| o.is_some())
             .map_err(|e| e.why);
         let lent = (pdf.peek(id)).map(|o| o.is_some()).map_err(|e| why(&e));
@@ -577,8 +559,6 @@ fn a_source_s_failure_keeps_its_reason() {
     ));
     // Within the depth, the chain is followed.
     assert_eq!(reason(id(3 + chain as u32 - 2)), Ok(true));
-    assert_eq!(objects.resolve(id(3)), None);
-    assert_eq!(objects.resolve(id(2)), None);
 
     let decoded = |id, limit| {
         (objects.decoded(id, limit))
@@ -595,7 +575,7 @@ fn a_source_s_failure_keeps_its_reason() {
     let doc = Document::new();
     assert_eq!(
         Objects::new(&doc, &Unkept::default())
-            .try_resolve(id(1))
+            .resolve(id(1))
             .map(|o| o.is_some()),
         Ok(false)
     );

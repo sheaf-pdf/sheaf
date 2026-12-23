@@ -194,7 +194,7 @@ pub mod pdfium {
     use super::*;
     use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
     use sheaf_doc::pdf::render::pdfium::{PdfiumBackend, PdfiumDoc};
-    use sheaf_doc::pdf::render::raster::{self, Limits, RenderOpts, Viewport};
+    use sheaf_doc::pdf::render::raster::{self, MAX_PIXELS, RenderOpts, Viewport};
     use sheaf_doc::pdf::render::{RenderedDoc, Segments};
     use std::ffi::OsString;
     use std::path::Path;
@@ -357,21 +357,25 @@ pub mod pdfium {
         }
     }
 
-    /// The bounds sheaf has PDFium draw under: PDFium's own, as far as the
-    /// family's go. PDFium makes a bitmap of any shape under 2 GiB, a
-    /// quarter of that in pixels; `pdf-raster` holds every engine's to
-    /// 65,535 pixels a side whatever these say, so a side past that is
-    /// refused where PDFium drew it (M18 slice 25). What else bounds a
-    /// render is the pool's budgets and each caller's sizes. The rest are
-    /// the family's defaults, which its PDFium adapter doesn't read.
-    const LIMITS: Limits = {
-        let mut limits = Limits::DEFAULT;
-        limits.max_width = 65_535;
-        limits.max_height = 65_535;
-        limits.max_pixmap_bytes = i32::MAX as usize;
-        limits.max_pixels = (i32::MAX / 4) as u64;
-        limits
-    };
+    /// The most pixels one picture has: as many as PDFium makes a bitmap
+    /// of, 2 GiB, a pixel four bytes. The family draws [`MAX_PIXELS`] in a
+    /// call, so more are drawn a part at a time ([`parts`]). What else
+    /// bounds a render is the pool's budgets and each caller's sizes.
+    const MOST_PIXELS: u64 = (i32::MAX / 4) as u64;
+
+    /// A picture `w` by `h` pixels as the parts it's drawn in, each at most
+    /// `most` pixels: `(x, y, w, h)`, in bands from its top, each band from
+    /// its left. One part where it's small enough, bands as wide as it is
+    /// where a row is.
+    fn parts(w: u32, h: u32, most: u64) -> impl Iterator<Item = (u32, u32, u32, u32)> {
+        let wide = u64::from(w).min(most) as u32;
+        let high = (most / u64::from(wide)).min(u64::from(h)) as u32;
+        (0..h).step_by(high as usize).flat_map(move |y| {
+            (0..w)
+                .step_by(wide as usize)
+                .map(move |x| (x, y, wide.min(w - x), high.min(h - y)))
+        })
+    }
 
     /// What a page is drawn over for the view, RGBA: opaque white, as
     /// PDFium cleared sheaf's bitmaps before the family's adapter
@@ -544,7 +548,7 @@ pub mod pdfium {
                 // The whole page, sized here: the tile of it that is all
                 // of it.
                 Job::Page { width, rotation } => {
-                    whole(self.sized(page, width, rotation)?, rotation)
+                    Tile::whole(self.sized(page, width, rotation)?, rotation)
                 }
                 Job::Tile {
                     page_width,
@@ -554,14 +558,11 @@ pub mod pdfium {
                     w,
                     h,
                     rotation,
-                } => Viewport::Tile {
-                    page_width: page_width.max(1),
-                    page_height: page_height.max(1),
-                    x,
-                    y,
-                    w: w.max(1),
-                    h: h.max(1),
-                    rotation: turned(rotation),
+                } => Tile {
+                    page: (page_width.max(1), page_height.max(1)),
+                    at: (x, y),
+                    size: (w.max(1), h.max(1)),
+                    rotation,
                 },
             };
             self.drawn(page, tile, draw, WHITE, format)
@@ -588,7 +589,7 @@ pub mod pdfium {
         /// drawn: a stamp's picture, to lay over another page.
         pub fn render_transparent(&self, page: PageIndex, width: u32) -> Result<Raster> {
             let size = self.sized(page, width, Rotation::R0)?;
-            let tile = whole(size, Rotation::R0);
+            let tile = Tile::whole(size, Rotation::R0);
             self.drawn(page, tile, Draw::ALL, CLEAR, PixelFormat::Rgba)
         }
 
@@ -597,8 +598,7 @@ pub mod pdfium {
         /// size of it (as it shows, its `/Rotate` applied), turned, the
         /// height scaled in `f32` and rounded, each side at least 1. A
         /// width under a point scales as a point, so such a page comes out
-        /// `width` times its height in points high: past 65,535 at most
-        /// widths, where the family refuses it ([`LIMITS`]).
+        /// `width` times its height in points high.
         fn sized(&self, page: PageIndex, width: u32, rotation: Rotation) -> Result<(u32, u32)> {
             let shown = self.page_size(page)?.rotated(rotation);
             let w = width.max(1);
@@ -608,29 +608,51 @@ pub mod pdfium {
             Ok((w, h))
         }
 
-        /// Page `page` drawn by the family's PDFium adapter through
-        /// `viewport`, with what `draw` asks beside its content, over
-        /// `background` (RGBA), in `format`. PDFium draws BGRA, as it
-        /// always has for sheaf, and RGBA is that with B and R swapped.
-        /// The other options are the family's defaults: no print quality
-        /// and every smoothing on, which set the PDFium flags pdfium-render
-        /// sets by default, as sheaf's own draws did.
+        /// `tile` of page `page` drawn by the family's PDFium adapter, with
+        /// what `draw` asks beside its content, over `background` (RGBA),
+        /// in `format`; one larger than the family draws in a call, a part
+        /// at a time ([`parts`]), a slanted edge's pixels then a step or so
+        /// off one draw's, as any tile's are. PDFium draws BGRA, as it always has for
+        /// sheaf, and RGBA is that with B and R swapped. The other options
+        /// are the family's defaults: no print quality and every smoothing
+        /// on, which set the PDFium flags pdfium-render sets by default, as
+        /// sheaf's own draws did.
         fn drawn(
             &self,
             page: PageIndex,
-            viewport: Viewport,
+            tile: Tile,
             draw: Draw,
             background: [u8; 4],
             format: PixelFormat,
         ) -> Result<Raster> {
-            let mut opts = RenderOpts::with_viewport(viewport);
-            opts.background = Some(background);
-            opts.format = raster::PixelFormat::Bgra8;
-            opts.draw = raster::Draw::new(draw.annots, draw.forms);
-            opts.limits = LIMITS;
-            let (pixmap, _) = self.doc.render_page(page.0 as usize, &opts)?;
-            let (width, height) = (pixmap.width(), pixmap.height());
-            let mut data = pixmap.into_bytes();
+            let (width, height) = tile.size;
+            let pixels = u64::from(width) * u64::from(height);
+            if pixels > MOST_PIXELS {
+                anyhow::bail!("{width} by {height} pixels is a larger picture than PDFium draws");
+            }
+            let part = |part| -> Result<Vec<u8>> {
+                let mut opts = RenderOpts::with_viewport(tile.viewport(part));
+                opts.background = Some(background);
+                opts.format = raster::PixelFormat::Bgra8;
+                opts.draw = raster::Draw::new(draw.annots, draw.forms);
+                let (pixmap, _) = self.doc.render_page(page.0 as usize, &opts)?;
+                Ok(pixmap.into_bytes())
+            };
+            let mut data = if pixels <= MAX_PIXELS {
+                part((0, 0, width, height))?
+            } else {
+                let mut data = vec![0; pixels as usize * 4];
+                let stride = width as usize * 4;
+                for (x, y, w, h) in parts(width, height, MAX_PIXELS) {
+                    let drawn = part((x, y, w, h))?;
+                    let (x, w) = (x as usize * 4, w as usize * 4);
+                    let rows = data[y as usize * stride..].chunks_exact_mut(stride);
+                    for (row, from) in rows.zip(drawn.chunks_exact(w)) {
+                        row[x..x + w].copy_from_slice(from);
+                    }
+                }
+                data
+            };
             if format == PixelFormat::Rgba {
                 for px in data.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
@@ -645,18 +667,40 @@ pub mod pdfium {
         }
     }
 
-    /// A whole page `size` pixels once turned by `rotation`, as a tile:
-    /// sheaf sizes a page itself, so every draw asks the family for a
-    /// tile.
-    fn whole((w, h): (u32, u32), rotation: Rotation) -> Viewport {
-        Viewport::Tile {
-            page_width: w,
-            page_height: h,
-            x: 0,
-            y: 0,
-            w,
-            h,
-            rotation: turned(rotation),
+    /// What's drawn of a page: `size` pixels at `at` of the page drawn
+    /// `page` pixels once turned by `rotation`. sheaf sizes a page itself,
+    /// so every draw asks the family for a tile, a whole page the tile that
+    /// is all of it.
+    #[derive(Clone, Copy)]
+    struct Tile {
+        page: (u32, u32),
+        at: (u32, u32),
+        size: (u32, u32),
+        rotation: Rotation,
+    }
+
+    impl Tile {
+        /// A whole page `size` pixels once turned by `rotation`.
+        fn whole(size: (u32, u32), rotation: Rotation) -> Tile {
+            Tile {
+                page: size,
+                at: (0, 0),
+                size,
+                rotation,
+            }
+        }
+
+        /// The part `(x, y, w, h)` of it, as the family is asked for it.
+        fn viewport(&self, (x, y, w, h): (u32, u32, u32, u32)) -> Viewport {
+            Viewport::Tile {
+                page_width: self.page.0,
+                page_height: self.page.1,
+                x: self.at.0.saturating_add(x),
+                y: self.at.1.saturating_add(y),
+                w,
+                h,
+                rotation: turned(self.rotation),
+            }
         }
     }
 

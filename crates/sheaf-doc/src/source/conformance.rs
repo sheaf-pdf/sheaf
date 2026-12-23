@@ -30,10 +30,15 @@ use super::Limits;
 pub(super) fn read(pdf: &LazyPdf, limits: &Limits) -> Result<xmp::Conformance> {
     let catalog = pdf.catalog()?;
     let unkept = Unkept::default();
-    let caps = limits.semantics();
+    let mut budget = limits.reading().budget();
     let mut unread = NotUtf8::default();
-    let claims = xmp::claims(Objects::new(pdf, &unkept), catalog, &caps, &mut unread)
-        .context("reading the XMP metadata")?;
+    let claims = xmp::claims(
+        Objects::new(pdf, &unkept),
+        catalog,
+        &mut budget,
+        &mut unread,
+    )
+    .context("reading the XMP metadata")?;
     if unread.0 {
         bail!("reading the XMP metadata: it isn't UTF-8, the one encoding read");
     }

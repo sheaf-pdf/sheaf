@@ -450,9 +450,10 @@ fn a_refused_make_s_recorded_glyphs_go_with_it() {
     let recorded = Mutex::new(Glyphs::new());
     let fallback = Fallback::SANS.recording(&recorded);
     let fonts = WithFallback::new(&layout, &fallback, Fallback::SANS.res());
-    let (widget, caps) = (look.frame.widget(), limits());
-    let da = look.frame.da(&caps);
-    let refused = list_box(&ListBox::new(&labels), &widget, &da, res, &fonts, &caps);
+    let widget = look.frame.widget();
+    let da = look.frame.da();
+    let budget = &mut making().budget();
+    let refused = list_box(&ListBox::new(&labels), &widget, &da, res, &fonts, budget);
     let is_option_1 =
         |r: Option<&Unmade>| matches!(r, Some(Unmade::UnencodableOption { option: 1, .. }));
     assert!(is_option_1(refused.as_ref().err()), "{refused:?}");
@@ -464,20 +465,20 @@ fn a_refused_make_s_recorded_glyphs_go_with_it() {
 }
 
 /// A list box is made of as many options from its top as sheaf reads of
-/// an `/Opt` (`FormLimits::items`, [`limits`]' `items`), and one more is
-/// refused as `limit:items`, before anything is laid out; a top past one
+/// an `/Opt` (`FormLimits::items`, [`making`]'s work), and one more is
+/// refused as `budget:work`, before anything is laid out; a top past one
 /// shows one fewer, and past every option none. A box of no size, and a
 /// combo box's text past the text cap, are refused by kind.
 #[test]
 fn a_choice_is_made_within_sheaf_s_caps() {
-    use crate::pdf::forms::Cap;
+    use crate::pdf::BudgetExhausted;
     let items = crate::source::Limits::DEFAULT.forms.items;
-    assert_eq!(limits().items, items);
+    assert_eq!(making().work, items as u64);
     let labels: Vec<String> = (0..=items).map(|i| format!("Option {i}")).collect();
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let over = made(&list(&labels, &[0], 0)).unwrap_err();
-    assert_eq!(over, Unmade::Limit(Cap::Items));
-    assert_eq!(unmade_kind(&over), "limit:items");
+    assert!(matches!(over, Unmade::Budget(BudgetExhausted::Work { .. })));
+    assert_eq!(unmade_kind(&over), "budget:work");
     assert!(made(&list(&labels[..items], &[0], 0)).is_ok(), "as many");
     assert!(
         made(&list(&labels, &[0], 1)).is_ok(),
@@ -498,7 +499,10 @@ fn a_choice_is_made_within_sheaf_s_caps() {
     };
     assert_eq!(made(&none).unwrap_err(), Unmade::NoBox);
     let long = "x".repeat(crate::source::Limits::DEFAULT.forms.text + 1);
-    assert_eq!(made(&combo(&long)).unwrap_err(), Unmade::Limit(Cap::Text));
+    let past = |look: &ChoiceLook| unmade_kind(&made(look).unwrap_err());
+    assert_eq!(past(&combo(&long)), "budget:memory");
+    assert_eq!(past(&list(&[&long], &[0], 0)), "budget:memory");
+    assert!(made(&combo(&long[1..])).is_ok(), "as long");
 }
 
 /// Which options a value selects is the family's rule with no `/I`

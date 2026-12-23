@@ -54,8 +54,9 @@ use super::field::{
 use crate::attachments::{Objects, once, resolve};
 use crate::source::{FormLimits, PageFacts, Source};
 
-/// The most of `/MaxLen` layout uses: comb cells and character limits.
-pub const MAX_LAYOUT_LEN: u32 = 1000;
+/// The most of `/MaxLen` layout uses: comb cells and character limits. As
+/// many cells as the PDF layer draws a comb of.
+pub const MAX_LAYOUT_LEN: u32 = crate::pdf::forms::COMB_CELLS as u32;
 /// How far from the origin a widget's rect may reach, in points.
 pub const MAX_COORD: f32 = 1_000_000.0;
 
@@ -1022,7 +1023,7 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
             caption: normal,
             rollover,
             down,
-            text_position: mk_get(b"TP").and_then(text_position),
+            text_position: mk_get(b"TP").map(crate::pdf::pdfium_integer_of),
             icon: mk_get(b"I").is_some_and(|i| i.as_stream().is_some()),
         };
         let border = match (
@@ -1117,19 +1118,6 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
             actions,
         }
     }
-}
-
-/// `/MK /TP`, `o` followed, as the family's annotation reader reads it
-/// under PDFium's rules: an integer, or a finite real taken toward 0, its
-/// low 32 bits kept (a number past `i32` wraps; no file is known to have
-/// one); none for anything else.
-fn text_position(o: &Object) -> Option<i32> {
-    let n = match o.as_integer() {
-        Some(n) => n,
-        // `as` takes a real toward 0 and holds it within `i64`.
-        None => o.as_number().filter(|v| v.is_finite())? as i64,
-    };
-    Some(n as i32)
 }
 
 /// Widget `d`'s normal appearance, `/AP /N`, each followed: a stream, or

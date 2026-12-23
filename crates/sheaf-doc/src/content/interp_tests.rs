@@ -1,7 +1,7 @@
 //! The content interpreter's tests: what sheaf's [`interpret`] and
 //! [`encode`](crate::content::interp::encode) give, which is pdf-gfx's
 //! interpreter over sheaf's sources, under sheaf's caps
-//! ([`Limits::gfx`]), with sheaf's rule for an object that doesn't read.
+//! ([`ContentLimits::bounds`]), with sheaf's rule for an object that doesn't read.
 //! They were sheaf's own interpreter's, and kept their names when M18
 //! slice 23 moved them onto pdf-gfx's. Over pages built in code ([`fixture`]): each glyph where it
 //! was worked out by hand to be, to a thousandth of a point; forms drawn
@@ -20,8 +20,13 @@ use crate::content::interp::{
     Cap, Error, Event, Forms, GfxError, ImageOf, Kind, Mark, MarkProps, Matrix, Opts, Rect,
     Refused, Seg, Summary, Wants, interpret,
 };
-use crate::pdf::gfx::{ClipPart, Marks, Point, Quad, ShadingDrawn, UseId};
-use crate::pdf::{Document as Pdf, Object, ObjectId, Stream, StreamExt, dictionary};
+use crate::pdf::gfx::{
+    ClipPart, FORM_DEPTH, MARKED, Marks, Point, Quad, STATES, ShadingDrawn, UseId,
+};
+use crate::pdf::{
+    Budget, BudgetExhausted, Document as Pdf, Object, ObjectId, Rules, Stream, StreamExt,
+    dictionary,
+};
 
 use crate::content::fixture::{self, Fixture};
 use crate::content::{Concat, FillRule, Font, Fonts, Objects, Paint, ReadObjects, Unkept};
@@ -620,12 +625,12 @@ fn a_form_within_itself_is_refused() {
     assert_eq!((summary.uses, summary.refused), (3, 2));
 }
 
-/// Forms nested `form_depth` deep are drawn, and one deeper is refused,
+/// Forms nested [`FORM_DEPTH`] deep are drawn, and one deeper is refused,
 /// on a thread with the default stack: the recursion is bounded.
 #[test]
 fn forms_past_form_depth_are_refused() {
     std::thread::spawn(|| {
-        let depth = Limits::DEFAULT.content.form_depth;
+        let depth = FORM_DEPTH;
         let (seen, summary) = run_fixture(&fixture::chain(depth), &Limits::DEFAULT).unwrap();
         assert_eq!(seen.glyphs.len(), 1);
         assert!(seen.refused.is_empty());
@@ -647,52 +652,75 @@ fn with(content: impl FnOnce(&mut ContentLimits)) -> Limits {
     lim
 }
 
-fn limit(result: Result<(Seen, Summary), Error>) -> Option<Cap> {
+/// What an interpretation ran past: a cap of the family's own, or one of
+/// sheaf's two, the memory and the work of a call.
+#[derive(Debug, PartialEq, Eq)]
+enum Past {
+    Cap(Cap),
+    Memory,
+    Work,
+}
+
+fn limit(result: Result<(Seen, Summary), Error>) -> Option<Past> {
     match result {
-        Err(Error::Gfx(GfxError::Limit(cap))) => Some(cap),
+        Err(Error::Gfx(GfxError::Limit(cap))) => Some(Past::Cap(cap)),
+        Err(Error::Gfx(GfxError::Budget(BudgetExhausted::Memory { .. }))) => Some(Past::Memory),
+        Err(Error::Gfx(GfxError::Budget(BudgetExhausted::Work { .. }))) => Some(Past::Work),
         Err(e) => panic!("{e}"),
         Ok(_) => None,
     }
 }
 
-/// Each cap on the work holds at its value and refuses one past it:
-/// operators, glyphs, states saved, marked content's nesting, the bytes
-/// of content read, path segments, and what the forms and fonts
-/// decompress to.
+/// Each cap holds at its value and refuses one past it: the states saved
+/// and marked content's nesting, the family's own; the work, a step an
+/// operator, a glyph and a painted path's segment, and one for every 64
+/// bytes of content read; and the memory, what the content, its forms and
+/// its fonts decompress to and the segments held.
 #[test]
 fn each_cap_is_held_to() {
     let pdf = Pdf::with_version("1.7");
-    let ops = |n: usize| with(|c| c.operators = n);
-    let content = b"q Q q Q";
+    let nested = |open: &[u8], close: &[u8], n: usize| {
+        let content = [open.repeat(n), close.repeat(n)].concat();
+        limit(run(&pdf, &content, None, &Limits::DEFAULT, Opts::default()))
+    };
+    assert_eq!(nested(b"q ", b"Q ", STATES), None);
     assert_eq!(
-        limit(run(&pdf, content, None, &ops(4), Opts::default())),
-        None
+        nested(b"q ", b"Q ", STATES + 1),
+        Some(Past::Cap(Cap::States))
     );
-    let past = run(&pdf, content, None, &ops(3), Opts::default());
-    assert_eq!(limit(past), Some(Cap::Operators));
-
-    let states = |n: usize| with(|c| c.states = n);
-    let content = b"q q q Q Q Q";
+    assert_eq!(nested(b"/A BMC ", b"EMC ", MARKED), None);
     assert_eq!(
-        limit(run(&pdf, content, None, &states(3), Opts::default())),
-        None
+        nested(b"/A BMC ", b"EMC ", MARKED + 1),
+        Some(Past::Cap(Cap::Marked))
     );
-    let past = run(&pdf, content, None, &states(2), Opts::default());
-    assert_eq!(limit(past), Some(Cap::States));
-
-    let marked = |n: usize| with(|c| c.depth = n);
-    let content = b"/A BMC /A BMC /A BMC EMC EMC EMC";
-    assert_eq!(
-        limit(run(&pdf, content, None, &marked(3), Opts::default())),
-        None
-    );
-    let past = run(&pdf, content, None, &marked(2), Opts::default());
-    assert_eq!(limit(past), Some(Cap::Marked));
 
     let f = fixture::operators();
-    let glyphs = |n: usize| with(|c| c.glyphs = n);
-    assert_eq!(limit(run_fixture(&f, &glyphs(37))), None);
-    assert_eq!(limit(run_fixture(&f, &glyphs(36))), Some(Cap::Glyphs));
+    let work = |content: &[u8], n: u64| {
+        let lim = with(|c| c.work = n);
+        limit(run(&f.pdf, content, f.resources(), &lim, Opts::default()))
+    };
+    // Two rectangles of six segments each (a move, four lines, and the
+    // close), the first painted and the second made the clip.
+    let paths = b"0 0 1 1 re f 0 0 1 1 re W n";
+    let spaces = [&b"q"[..], &[b' '; 64], b"Q"].concat();
+    let costs: [(&[u8], u64); 5] = [
+        (b"q Q q Q", 1 + 4),
+        (b"BT (abcd) Tj ET", 1 + 3),
+        (paths, 1 + 5 + 12),
+        (&spaces, 2 + 2),
+        (b"", 0),
+    ];
+    for (content, cost) in costs {
+        let what = String::from_utf8_lossy(content);
+        assert_eq!(work(content, cost), None, "{what}");
+        if cost > 0 {
+            assert_eq!(work(content, cost - 1), Some(Past::Work), "{what}");
+        }
+    }
+    // Each glyph more is a step more, whatever its font took to read.
+    let least = |content: &[u8]| (0..4096).find(|&n| work(content, n).is_none()).unwrap();
+    let one = least(b"BT /T3 9 Tf (a) Tj ET");
+    assert_eq!(least(b"BT /T3 9 Tf (aaaa) Tj ET"), one + 3);
 
     // The page's content and both forms', each read once.
     let f = fixture::forms();
@@ -720,38 +748,28 @@ fn each_cap_is_held_to() {
         .sum();
     let content = f.content().concat().bytes().len();
     let all = content + form(b"(a)") + form(b"(b)") + char_procs;
-    let decompressed = |n: usize| with(|c| c.decompressed = n);
-    let (_, summary) = run_fixture(&f, &decompressed(all)).unwrap();
+    let memory = |n: usize| with(|c| c.decompressed = n);
+    let (_, summary) = run_fixture(&f, &Limits::DEFAULT).unwrap();
     assert_eq!(summary.decompressed, all);
-    let past = run_fixture(&f, &decompressed(all - 1));
-    assert_eq!(limit(past), Some(Cap::Decompressed));
-
     // The content, the outer form's once, and the inner form's each of
     // the two times it's drawn.
-    let lexed = content + form(b"(a)") + 2 * form(b"(b)");
-    let interpreted = |n: usize| with(|c| c.interpreted = n);
-    assert_eq!(limit(run_fixture(&f, &interpreted(lexed))), None);
-    let past = run_fixture(&f, &interpreted(lexed - 1));
-    assert_eq!(limit(past), Some(Cap::Interpreted));
+    assert_eq!(
+        summary.interpreted,
+        content + form(b"(a)") + 2 * form(b"(b)")
+    );
+    assert_eq!(limit(run_fixture(&f, &memory(all - 1))), Some(Past::Memory));
 
-    // Two rectangles of six segments each (a move, four lines, and the
-    // close), the first painted and the second made the clip; and a path
-    // being built, of twelve.
-    let segments = |n: usize| with(|c| c.segments = n);
-    let content = b"0 0 1 1 re f 0 0 1 1 re W n";
+    // A path being built is held in memory, painted or not.
+    let rects = |n: usize| b"0 0 1 1 re ".repeat(n);
+    let held =
+        |content: &[u8], n: usize| limit(run(&pdf, content, None, &memory(n), Opts::default()));
+    let segs = |n: usize| 6 * n * size_of::<Seg>();
+    let building = rects(100);
+    assert_eq!(held(&building, building.len() + segs(100)), None);
     assert_eq!(
-        limit(run(&pdf, content, None, &segments(12), Opts::default())),
-        None
+        held(&building, building.len() + segs(100) - 1),
+        Some(Past::Memory)
     );
-    let past = run(&pdf, content, None, &segments(11), Opts::default());
-    assert_eq!(limit(past), Some(Cap::Segments));
-    let building = b"0 0 1 1 re 0 0 1 1 re";
-    assert_eq!(
-        limit(run(&pdf, building, None, &segments(12), Opts::default())),
-        None
-    );
-    let past = run(&pdf, building, None, &segments(11), Opts::default());
-    assert_eq!(limit(past), Some(Cap::Segments));
 }
 
 /// What each font's program decompresses to, and what drawing its glyphs
@@ -773,11 +791,11 @@ fn decompressed_counts_each_font_s_program() {
     let mut charged = 0;
     for (name, font) in fonts.iter() {
         let font = f.pdf.get_dictionary(font.as_reference().unwrap()).unwrap();
-        let mut budget = usize::MAX;
+        let mut budget = Budget::unlimited();
         let read = Font::read(
             Objects::new(&f.pdf, &Unkept::default()),
             font,
-            &Limits::DEFAULT.fonts(),
+            Rules::Pdfium,
             &mut budget,
             &mut (),
         )
@@ -788,7 +806,7 @@ fn decompressed_counts_each_font_s_program() {
             let insert = |glyph| first.insert(glyph);
             read.charge_outlines(shown, insert, &mut budget).unwrap();
         }
-        charged += usize::MAX - budget;
+        charged += budget.memory_used();
     }
     assert!(
         charged > programs,
@@ -857,7 +875,7 @@ fn fonts_sharing_a_heavy_program_end_within_the_budget() {
         let lim = with(|c| c.decompressed = 32 << 20);
         let started = std::time::Instant::now();
         let ran = run(&pdf, &content, Some(&resources), &lim, Opts::default());
-        assert_eq!(limit(ran), Some(Cap::Decompressed), "{shown}");
+        assert_eq!(limit(ran), Some(Past::Memory), "{shown}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
         let one = content.split(|&b| b == b'\n').next().unwrap();
         let ran = run(&pdf, one, Some(&resources), &lim, Opts::default());
@@ -867,7 +885,7 @@ fn fonts_sharing_a_heavy_program_end_within_the_budget() {
 
 /// A form of whitespace, which has one operator, costs its length each
 /// time it's drawn: drawn a thousand times by a fan-out of three levels,
-/// a MiB form ends the page past the cap on bytes interpreted, quickly,
+/// a MiB form ends the page past the cap on work, quickly,
 /// though it has few operators and decompresses once.
 #[test]
 fn a_form_of_whitespace_costs_its_length_each_use() {
@@ -889,9 +907,9 @@ fn a_form_of_whitespace_costs_its_length_each_use() {
     }
     let resources: Object = dictionary! { "XObject" => dictionary! { "F" => next } }.into();
     let started = std::time::Instant::now();
-    let lim = with(|c| c.interpreted = 64 << 20);
+    let lim = with(|c| c.work = 1 << 20);
     let read = run(&pdf, b"/F Do", Some(&resources), &lim, Opts::default());
-    assert_eq!(limit(read), Some(Cap::Interpreted));
+    assert_eq!(limit(read), Some(Past::Work));
     assert!(started.elapsed().as_secs() < 10);
 }
 
@@ -933,7 +951,7 @@ fn fonts_decompress_within_the_page_s_budget() {
         &lim,
         Opts::default(),
     );
-    assert_eq!(limit(read), Some(Cap::Decompressed));
+    assert_eq!(limit(read), Some(Past::Memory));
     assert!(started.elapsed().as_secs() < 10);
     // Fifteen of them fit.
     let fifteen: String = (0..15).map(|i| format!("/F{i} 1 Tf ")).collect();
@@ -1009,14 +1027,14 @@ fn geometry_past_an_f32_fails() {
 }
 
 /// Forms drawn ten times at each of twenty levels are counted across
-/// every use, so the operators cap ends it, quickly, however many uses
+/// every use, so the cap on work ends it, quickly, however many uses
 /// there would be.
 #[test]
 fn uses_of_uses_are_counted_across_all() {
     let started = std::time::Instant::now();
-    let lim = with(|c| c.operators = 100_000);
+    let lim = with(|c| c.work = 100_000);
     let result = run_fixture(&fixture::fan_out(20, 10), &lim);
-    assert_eq!(limit(result), Some(Cap::Operators));
+    assert_eq!(limit(result), Some(Past::Work));
     assert!(started.elapsed().as_secs() < 10);
 }
 
@@ -1379,8 +1397,7 @@ fn a_smaller_interest_only_filters() {
     let clips = fixture::clips();
     let tight = Limits {
         content: ContentLimits {
-            segments: 8,
-            glyphs: 2,
+            work: 12,
             ..Limits::DEFAULT.content
         },
         ..Limits::DEFAULT
@@ -1393,7 +1410,7 @@ fn a_smaller_interest_only_filters() {
         format!("{f36} 0 0 {f36} 0 0 cm /Sh sh"),
         "0 0 m 1 1 l 2 2 l 3 3 l 4 4 l 5 5 l 6 6 l 7 7 l 8 8 l S".into(),
         "0 0 m 1 1 l 2 2 l 3 3 l 4 4 l 5 5 l 6 6 l 7 7 l 8 8 l 9 9 l".into(),
-        "BT /T3 10 Tf (aaa) Tj ET".into(),
+        "BT /T3 10 Tf (aaaaaaaaaaaa) Tj ET".into(),
     ];
     let fuzz_page = fixture::fuzz_page();
     let mut cases: Vec<(&Fixture, Vec<u8>, &Limits)> = Vec::new();
@@ -1435,12 +1452,23 @@ fn a_smaller_interest_only_filters() {
         }
     }
     // Each content past an `f32` fails it, a form drawn or reported,
-    // within the caps or not, but the shading the clip cuts; and each
-    // cap, within the tight ones.
+    // within the caps or not, but the shading the clip cuts; and, within
+    // the tight one, a painted path's segments, an operator past it and a
+    // string's glyphs.
     let expected = [
         ("Err(Gfx(NotFinite))", 4 * 2 * 2),
-        ("Err(Gfx(Limit(Segments)))", 2 * 2),
-        ("Err(Gfx(Limit(Glyphs)))", 2),
+        (
+            "Err(Gfx(Budget(Work { used: 11, requested: 9, limit: 12 })))",
+            2,
+        ),
+        (
+            "Err(Gfx(Budget(Work { used: 12, requested: 1, limit: 12 })))",
+            2,
+        ),
+        (
+            "Err(Gfx(Budget(Work { used: 4, requested: 12, limit: 12 })))",
+            2,
+        ),
     ];
     assert_eq!(failed, expected.map(|(e, n)| (e.to_string(), n)).into());
 }

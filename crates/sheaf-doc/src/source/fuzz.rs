@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "fixtures"))]
 use crate::pdf::StreamExt;
+use crate::pdf::content::CodedEnds;
 use crate::pdf::{LazyPdf, Object, Stream, Value, dictionary, literal};
 
 use super::Limits;
@@ -147,14 +148,15 @@ pub fn splice(data: &[u8]) -> usize {
     let Ok(res) = content::res_cx(&pdf, Some(&resources), lim) else {
         return 0;
     };
-    // Content is read with pdf-content-streams' limits.
-    let cs = &lim.content.family();
-    let _ = content::balance(concat, &res, cs);
-    let _ = content::names_used(concat, &res, cs, &[]);
+    // Each reading of the content has a budget of its own.
+    let budget = || lim.content.bounds().budget();
+    let ends = CodedEnds::default();
+    let _ = content::balance(concat, &res, ends, &mut budget());
+    let _ = content::names_used(concat, &res, ends, &[], &mut budget());
     let props = content::properties(&pdf, Some(&resources));
     let mut drops: Vec<Vec<SpanAcross>> = Vec::new();
     let mut top: Vec<SpanAcross> = Vec::new();
-    if let Ok(found) = crate::pdf::content::marked(concat, &props, &res, cs) {
+    if let Ok(found) = crate::pdf::content::marked(concat, &props, &res, ends, &mut budget()) {
         top = found
             .iter()
             .filter(|m| m.depth == 0)
@@ -178,17 +180,17 @@ pub fn splice(data: &[u8]) -> usize {
     }
     let mut made = 0;
     for drop in drops {
-        if let Ok(kept) = content::splice(concat, &res, cs, &drop) {
+        if let Ok(kept) = content::splice(concat, &res, ends, &drop, &mut budget()) {
             assert_kept(concat, &res, &kept, &drop);
             made += 1;
         }
     }
     for span in top {
-        let rewrite = content::without_keys(concat, &res, cs, span, &LIST_KEYS);
+        let rewrite = content::without_keys(concat, &res, ends, span, &LIST_KEYS, &mut budget());
         if let Ok(Some(rewrite)) = rewrite {
             // Made alone, with nothing taken out, as `without_keys` read it.
             let nothing = content::Spliced::default();
-            let rewritten = (nothing.streams(concat, &res, cs, &[rewrite]))
+            let rewritten = (nothing.streams(concat, &res, ends, &[rewrite], &mut budget()))
                 .expect("a list written again alone is made")
                 .expect("a list written again");
             assert_rewritten(concat, &res, &rewritten);
@@ -270,8 +272,7 @@ fn with_fonts(page: &content::fixture::Fixture, parts: &[&[u8]]) -> content::fix
     // an array in an array, as `/W` does; outside one, the inner `[`
     // opens none.
     let array = |part: &[u8]| {
-        let lim = &Limits::DEFAULT.content.family();
-        let dict = content::object(&[b"<</A ", part, b">>"].concat(), lim)?;
+        let dict = content::object(&[b"<</A ", part, b">>"].concat())?;
         let array = dict.as_dict()?.get(b"A")?;
         array.as_array().is_some().then(|| array.clone())
     };
@@ -616,8 +617,8 @@ fn touching(content: &Concat, spans: &[SpanAcross]) -> Vec<SpanAcross> {
 /// The tokens of `c`, which a splice read or made, each where it is and
 /// its bytes, read with `res` under the default caps.
 fn tokens_of<'a>(c: &'a Concat, res: &ResCx) -> Vec<(Range<usize>, &'a [u8])> {
-    let lim = &Limits::DEFAULT.content.family();
-    (content::tokens(c.bytes(), res, lim))
+    let budget = Limits::DEFAULT.content.bounds().budget();
+    (content::tokens(c.bytes(), res, budget))
         .map(|t| {
             let (r, _) = t.expect("what a splice read, and what it makes, reads");
             (r.clone(), &c.bytes()[r])
@@ -647,7 +648,6 @@ fn assert_kept(content: &Concat, res: &ResCx, kept: &[Cow<[u8]>], drop: &[SpanAc
 /// reads one, by PDFium's rules: a 0x80 or a 0xFF ends a key there, so
 /// `/SHEF_Gen` with a 0xFF after it is a key taken out.
 fn assert_rewritten(content: &Concat, res: &ResCx, rewritten: &[Cow<[u8]>]) {
-    let lim = &Limits::DEFAULT;
     let streams: Vec<&[u8]> = rewritten.iter().map(|s| &**s).collect();
     let rewritten = Concat::new(&streams);
     let (before, after) = (tokens_of(content, res), tokens_of(&rewritten, res));
@@ -663,7 +663,7 @@ fn assert_rewritten(content: &Concat, res: &ResCx, rewritten: &[Cow<[u8]>]) {
     let [(was, now)] = changed[..] else {
         panic!("a list written again is one token: {changed:?}")
     };
-    let read = |list: &[u8]| content::object(list, &lim.content.family());
+    let read = |list: &[u8]| content::object(list);
     let Some(Value::Dict(mut left)) = read(was).map(Object::into_value) else {
         panic!("a list written again was one")
     };
@@ -1623,19 +1623,18 @@ mod tests {
                 .unwrap();
             let tt = fonts.as_dict().unwrap().get(b"TT").unwrap();
             let read = content::Fonts::default();
-            let mut budget = Limits::DEFAULT.content.decompressed;
+            let mut budget = Limits::DEFAULT.content.bounds().budget();
             let tt = read
                 .get(
                     content::Objects::new(&page.pdf, &content::Unkept::default()),
                     tt,
-                    &Limits::DEFAULT.fonts(),
                     &mut budget,
                 )
                 .unwrap()
                 .unwrap();
             assert_eq!(tt.program(), content::FontProgram::Read);
             // Its bytes, and what drawing its glyphs costs.
-            assert!(Limits::DEFAULT.content.decompressed - budget > parts[5].len());
+            assert!(budget.memory_used() > parts[5].len());
             // `/I2`'s widths, an array in an array as `/W` is written.
             let pdf = &page.pdf;
             let font = |name: &[u8]| fonts.as_dict()?.get(name)?.as_reference();
@@ -1737,11 +1736,11 @@ mod tests {
         // open, which has none. It splices out, and has no list to write.
         let cut = b"/Artifact <</Subtype /Watermark /SHEF_Gen\xff (g1)>> BDC q 0.5 g Q EMC";
         assert_eq!(splice(cut), 1);
-        let lim = Limits::DEFAULT.content.family();
+        let budget = || Limits::DEFAULT.content.bounds().budget();
         for (n, fixture) in splice_fixtures().iter().enumerate() {
             // Unmutated, each reads, and those with marked content splice.
             let res = ResCx::new([(b"CS3".to_vec(), 3)]);
-            assert!(content::tokens(fixture, &res, &lim).all(|t| t.is_ok()));
+            assert!(content::tokens(fixture, &res, budget()).all(|t| t.is_ok()));
             let marks = fixture.windows(3).any(|w| w == b"BDC");
             assert_eq!(splice(fixture) > 0, marks, "fixture {n}");
             for case in 0..CASES {

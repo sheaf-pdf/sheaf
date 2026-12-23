@@ -1,5 +1,5 @@
-//! sheaf's use of pdf-content-streams' tokens: its caps, as sheaf's
-//! limits map to the family's ([`ContentLimits::family`]), color spaces
+//! sheaf's use of pdf-content-streams' tokens: its caps, those sheaf sets
+//! ([`ContentLimits::bounds`]) and the family's own, color spaces
 //! counted from sheaf's sources ([`res_cx`]), and a page's streams read
 //! and read as one, with what stops their tokens said in the stream it's
 //! in. How content reads is the family's, held there to PDFium.
@@ -14,13 +14,13 @@ use crate::source::{ContentLimits, Limits};
 const LIM: &Limits = &Limits::DEFAULT;
 
 fn toks_of<'a>(s: &'a [u8], res: &ResCx, lim: &Limits) -> Vec<(Range<usize>, Tok<'a>)> {
-    tokens(s, res, &lim.content.family())
+    tokens(s, res, lim.content.bounds().budget())
         .map(Result::unwrap)
         .collect()
 }
 
 fn error(s: &[u8], lim: &Limits) -> SyntaxError {
-    tokens(s, &ResCx::none(), &lim.content.family())
+    tokens(s, &ResCx::none(), lim.content.bounds().budget())
         .find_map(Result::err)
         .expect("an error")
 }
@@ -49,7 +49,7 @@ pub(super) fn blank(gap: &[u8]) -> bool {
 /// end, after the last one too. The tokens stop after an error.
 fn assert_tiles(s: &[u8], res: &ResCx, lim: &Limits) {
     let mut at = 0;
-    let mut read = tokens(s, res, &lim.content.family());
+    let mut read = tokens(s, res, lim.content.bounds().budget());
     for token in read.by_ref() {
         let Ok((r, _)) = token else {
             assert!(read.next().is_none(), "nothing after an error");
@@ -96,24 +96,23 @@ fn assert_image(dict: &str, data: &[u8], res: &ResCx) {
     assert_tiles(&s, res, LIM);
 }
 
-/// The caps sheaf sets reach the reading, as its limits map to the
-/// family's: the operands before an operator, and an inline image's data.
+/// The caps a reading stops at: the operands before an operator (the
+/// family's), and, as sheaf sets them, an inline image's data, at what one
+/// stream decodes to, and the work, a step for every 64 bytes read.
 #[test]
 fn the_caps_hold() {
+    let none = ResCx::none();
+    let operands = |n: usize| [b"1 ".repeat(n), b"m".to_vec()].concat();
+    assert_eq!(toks_of(&operands(1 << 16), &none, LIM).len(), (1 << 16) + 1);
+    let e = error(&operands((1 << 16) + 1), LIM);
+    assert_eq!((e.at, e.kind), (2 << 16, SyntaxErrorKind::Operands));
+
     let capped = |content: ContentLimits| Limits {
         content,
         ..Limits::DEFAULT
     };
-    let three = capped(ContentLimits {
-        operands: 3,
-        ..Limits::DEFAULT.content
-    });
-    assert_eq!(toks_of(b"1 2 3 m 4 5 6 l", &ResCx::none(), &three).len(), 8);
-    let e = error(b"1 2 3 4 m", &three);
-    assert_eq!((e.at, e.kind), (6, SyntaxErrorKind::Operands));
-
     let small = capped(ContentLimits {
-        inline_image: 3,
+        decompressed: 3,
         ..Limits::DEFAULT.content
     });
     let s = b"q BI /W 3 /H 1 /BPC 8 /CS /G ID abc EI BI /W 4 /H 1 /BPC 8 /CS /G ID abcd EI";
@@ -301,28 +300,6 @@ fn streams_past_the_cap_are_a_fault() {
     }
 }
 
-/// What pdf-content-streams is given is what sheaf reads with: its
-/// defaults under sheaf's caps.
-#[test]
-fn the_familys_limits_are_sheafs() {
-    use crate::pdf::content as family;
-    // The defaults are the same caps already.
-    assert_eq!(Limits::DEFAULT.content.family(), family::Limits::DEFAULT);
-    let content = ContentLimits {
-        decompressed: 3002,
-        operands: 7,
-        depth: 5,
-        inline_image: 11,
-        ..Limits::DEFAULT.content
-    };
-    let mut want = family::Limits::DEFAULT;
-    want.content = 3002;
-    want.operands = 7;
-    want.depth = 5;
-    want.inline_image = 11;
-    assert_eq!(content.family(), want);
-}
-
 /// Content whose tokens stop is a fault that says where, in the stream
 /// it's in.
 #[test]
@@ -333,8 +310,8 @@ fn a_syntax_error_names_its_stream() {
         vec![first.into(), second.into()].into()
     });
     let content = read(&pdf, &page_dict(&pdf, page)).unwrap();
-    let lim = Limits::DEFAULT.content.family();
-    let e = tokens(content.concat().bytes(), &ResCx::none(), &lim)
+    let budget = LIM.content.bounds().budget();
+    let e = tokens(content.concat().bytes(), &ResCx::none(), budget)
         .find_map(Result::err)
         .unwrap();
     assert_eq!(e.at, 6);

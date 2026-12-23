@@ -955,6 +955,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cff-font"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75185d059799e7ac759bc798af84afeffd156670c4aa8fb4199908109e968eb7"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5200,7 +5209,7 @@ dependencies = [
 [[package]]
 name = "pdf-annots"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "pdf-content-streams",
  "pdf-fonts",
@@ -5213,7 +5222,7 @@ dependencies = [
 [[package]]
 name = "pdf-color"
 version = "0.1.0-alpha.2"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "pdf-objects",
  "thiserror 2.0.21",
@@ -5222,7 +5231,7 @@ dependencies = [
 [[package]]
 name = "pdf-content-streams"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "memchr",
  "pdf-color",
@@ -5237,7 +5246,7 @@ dependencies = [
 [[package]]
 name = "pdf-crypt"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "aes",
  "cbc",
@@ -5256,7 +5265,7 @@ dependencies = [
 [[package]]
 name = "pdf-filters"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "miniz_oxide 0.9.1",
  "thiserror 2.0.21",
@@ -5266,8 +5275,9 @@ dependencies = [
 [[package]]
 name = "pdf-fonts"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
+ "cff-font",
  "hayro-cmap",
  "pdf-content-streams",
  "pdf-objects",
@@ -5280,7 +5290,7 @@ dependencies = [
 [[package]]
 name = "pdf-forms"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "pdf-annots",
  "pdf-content-streams",
@@ -5296,7 +5306,7 @@ dependencies = [
 [[package]]
 name = "pdf-gfx"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "pdf-color",
  "pdf-content-streams",
@@ -5311,7 +5321,7 @@ dependencies = [
 [[package]]
 name = "pdf-images"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "ccitt",
  "hayro-jbig2",
@@ -5328,9 +5338,10 @@ dependencies = [
 [[package]]
 name = "pdf-linearize"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "bitstream-io",
+ "pdf-content-streams",
  "pdf-objects",
  "pdf-semantics",
  "pdf-structure",
@@ -5340,9 +5351,10 @@ dependencies = [
 [[package]]
 name = "pdf-objects"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "memchr",
+ "pdf-filters",
  "pdf-tokenizer",
  "thiserror 2.0.21",
 ]
@@ -5350,7 +5362,7 @@ dependencies = [
 [[package]]
 name = "pdf-raster"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "pdf-annots",
  "pdf-color",
@@ -5368,7 +5380,7 @@ dependencies = [
 [[package]]
 name = "pdf-semantics"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "chrono",
  "pdf-objects",
@@ -5379,7 +5391,7 @@ dependencies = [
 [[package]]
 name = "pdf-structure"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "libc",
  "pdf-crypt",
@@ -5394,7 +5406,7 @@ dependencies = [
 [[package]]
 name = "pdf-tokenizer"
 version = "0.2.2"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "memchr",
  "thiserror 2.0.21",
@@ -5428,7 +5440,7 @@ dependencies = [
 [[package]]
 name = "pdfs"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#7992e42e4f77e12b8e2ab2be2f90616af500785e"
+source = "git+https://github.com/sheaf-pdf/pdf-lint?branch=main#f3b1e4d3fbac786b1202d9a21706c53c118c143e"
 dependencies = [
  "ccitt",
  "parking_lot",

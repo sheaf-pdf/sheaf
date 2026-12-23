@@ -926,7 +926,11 @@ fn da_of<'a>(pdf: &'a Pdf, d: &'a Dictionary) -> Option<&'a [u8]> {
 /// name, up to what can't be read (pdf-content-streams' operations).
 fn da_font(da: &[u8]) -> Option<Vec<u8>> {
     let mut font = None;
-    for op in operations(da, &ResCx::none(), &Limits::DEFAULT.content.family()) {
+    for op in operations(
+        da,
+        &ResCx::none(),
+        Limits::DEFAULT.content.bounds().budget(),
+    ) {
         let Ok(op) = op else { break };
         if op.name() == b"Tf" {
             font = op.operands().next().and_then(|o| o.name());

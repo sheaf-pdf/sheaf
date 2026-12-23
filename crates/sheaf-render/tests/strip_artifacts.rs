@@ -15,6 +15,7 @@ use std::sync::Arc;
 use sheaf_doc::content::{
     DrawnForms, PagOrigin, PageBlocks, PageContent, PaginationKind, contents, res_cx, splice_each,
 };
+use sheaf_doc::pdf::content::CodedEnds;
 use sheaf_doc::pdf::{Document as Pdf, Object, ObjectId, Stream, dictionary};
 use sheaf_doc::source::Limits;
 use sheaf_edit::Rotation;
@@ -95,9 +96,9 @@ fn strip(pdf: &mut Pdf, page: ObjectId) -> bool {
     let groups: Vec<_> = (blocks.selected(&kinds, &origins))
         .map(|p| p.cuts(content.concat(), &res, &lim).unwrap())
         .collect();
-    let cs = lim.content.family();
-    let spliced = splice_each(content.concat(), &res, &cs, &groups).unwrap();
-    let streams = spliced.streams(content.concat(), &res, &cs, &[]);
+    let (ends, mut budget) = (CodedEnds::default(), lim.content.bounds().budget());
+    let spliced = splice_each(content.concat(), &res, ends, &groups, &mut budget).unwrap();
+    let streams = spliced.streams(content.concat(), &res, ends, &[], &mut budget);
     let Some(streams) = streams.unwrap() else {
         return false;
     };

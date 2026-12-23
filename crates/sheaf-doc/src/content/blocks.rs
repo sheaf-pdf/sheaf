@@ -17,8 +17,8 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::pdf::content::{self as family, Balance, MarkedEvent, MarkedNest};
-use crate::pdf::{Dictionary, Object, ObjectId, StreamExt, Value};
+use crate::pdf::content::{self as family, Balance, CodedEnds, MarkedEvent, MarkedNest};
+use crate::pdf::{Budget, Dictionary, Object, ObjectId, StreamExt, Value};
 
 use super::page::{
     Concat, ContentFault, PageContent, ReadObjects, SpanAcross, direct, properties, res_cx,
@@ -250,9 +250,12 @@ impl Pagination {
             at: e.at + range.start,
             ..e
         };
-        let family = lim.content.family();
-        let mut ops = tokens(&content.bytes()[range.clone()], res, &family)
-            .filter(|t| !matches!(t, Ok((_, Tok::Operand(_)))));
+        let mut ops = tokens(
+            &content.bytes()[range.clone()],
+            res,
+            lim.content.bounds().budget(),
+        )
+        .filter(|t| !matches!(t, Ok((_, Tok::Operand(_)))));
         // Its BMC or BDC, then the run of `Q`s.
         ops.next().transpose().map_err(at)?;
         let mut kept: Option<Range<usize>> = None;
@@ -382,17 +385,18 @@ impl PageBlocks {
         let concat = content.concat();
         let res = res_cx(objects, resources, lim).map_err(ContentFault::Resources)?;
         let props = properties(objects, resources);
-        let family = lim.content.family();
         let mut scan = Scan {
-            nest: MarkedNest::new(&props, &family),
+            nest: MarkedNest::new(&props),
             balance: Balance::default(),
             open: None,
             drawn: Vec::new(),
             forms: BTreeSet::new(),
         };
-        for op in concat.operations(&res, &family) {
+        let mut ops = concat.operations(&res, lim.content.bounds().budget());
+        while let Some(op) = ops.next() {
             let op = op.map_err(|e| content.fault(e))?;
-            scan.step(concat, &op).map_err(|e| content.fault(e))?;
+            scan.step(concat, &op, ops.budget_mut())
+                .map_err(|e| content.fault(e))?;
         }
         let Scan {
             nest,
@@ -680,10 +684,16 @@ struct Scan<'p> {
 }
 
 impl Scan<'_> {
-    /// The page after `op`, its next operation, read from `concat`: an
+    /// The page after `op`, its next operation, read from `concat`,
+    /// what it keeps of a marked range charged to `budget`: an
     /// inline image's is named `BI`.
-    fn step(&mut self, concat: &Concat, op: &Operation) -> Result<(), SyntaxError> {
-        match self.nest.step(concat, op)? {
+    fn step(
+        &mut self,
+        concat: &Concat,
+        op: &Operation,
+        budget: &mut Budget,
+    ) -> Result<(), SyntaxError> {
+        match self.nest.step(concat, op, budget)? {
             Some(MarkedEvent::Opened(index)) if self.open.is_none() => {
                 let range = self.nest.get(index);
                 if let Some(kind) = range.and_then(|m| pagination(&m.tag, list(m))) {
@@ -837,7 +847,8 @@ impl DrawnForms {
             return true;
         };
         let props = properties(objects, resources);
-        let nested = family::marked(&content, &props, &res, &lim.content.family())
+        let mut spent = lim.content.bounds().budget();
+        let nested = family::marked(&content, &props, &res, CodedEnds::default(), &mut spent)
             .is_ok_and(|found| found.iter().any(|m| pagination(&m.tag, list(m)).is_some()));
         if own.is_some() {
             self.knows(id, nested);

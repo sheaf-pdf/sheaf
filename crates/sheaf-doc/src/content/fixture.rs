@@ -27,7 +27,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use crate::pdf::{
-    Dictionary, Document as Pdf, Object, ObjectId, Stream, StreamExt, dictionary, literal,
+    Budget, Dictionary, Document as Pdf, Object, ObjectId, Rules, Stream, StreamExt, dictionary,
+    literal,
 };
 use image::{Rgb, RgbImage};
 
@@ -37,6 +38,7 @@ use super::{
     Reserved, Unkept, Uses, contents,
 };
 use crate::pdf::fonts::{EmbedOptions, Program, embed_write};
+use crate::pdf::gfx::FORM_DEPTH;
 use crate::serialize::built::Built;
 use crate::source::Limits;
 
@@ -239,8 +241,8 @@ pub fn standard_14(subtype: &str, name: &str) -> Dictionary {
     let read = Font::read(
         Objects::new(&none, &Unkept::default()),
         &font,
-        &Limits::DEFAULT.fonts(),
-        &mut 0,
+        Rules::Pdfium,
+        &mut Budget::default(),
         &mut (),
     );
     let afm = read.expect("a font by name alone has no stream to decompress");
@@ -1467,10 +1469,10 @@ pub fn inherited() -> Fixture {
 }
 
 /// Each fixture, by name, as the content round trip and the fuzz seeds
-/// take them, with forms nested `form_depth` deep, one deeper, and
+/// take them, with forms nested as deep as they're drawn ([`FORM_DEPTH`]), one deeper, and
 /// fanned out.
 pub fn every() -> Vec<(&'static str, Fixture)> {
-    let depth = Limits::DEFAULT.content.form_depth;
+    let depth = FORM_DEPTH;
     vec![
         ("operators", operators()),
         ("fonts", fonts()),

@@ -194,8 +194,8 @@ fn commented() -> Document {
 fn read_back(case: &str, content: &[u8]) {
     let mut w = ContentWriter::new();
     let mut operands: Vec<&[u8]> = Vec::new();
-    let lim = Limits::DEFAULT.content.family();
-    for token in tokens(content, &ResCx::none(), &lim) {
+    let budget = Limits::DEFAULT.content.bounds().budget();
+    for token in tokens(content, &ResCx::none(), budget) {
         let (at, tok) = token.unwrap_or_else(|e| panic!("{case}: {e}:\n{}", text(content)));
         match tok {
             Tok::Operand(operand) => operands.push(operand),
