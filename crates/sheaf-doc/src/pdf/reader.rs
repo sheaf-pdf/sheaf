@@ -2,7 +2,7 @@
 //! `pdf_structure::Reading` and `pdf_objects::Object`, with zero conversion.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -391,6 +391,14 @@ impl LazyPdf {
 
     pub fn ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
         self.slots.iter().map(|&(id, _)| id)
+    }
+
+    /// How many numbers its cross-reference sections and one after them that
+    /// lists `new` list between them, the free ones too: what
+    /// [`entries_read`] caps.
+    pub fn listed_with(&self, new: &BTreeSet<u32>) -> usize {
+        let old = self.reading.entries().filter(|(n, ..)| !new.contains(n));
+        old.count() + new.len()
     }
 
     pub fn catalog(&self) -> Result<&Dict> {

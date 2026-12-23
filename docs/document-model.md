@@ -3803,8 +3803,10 @@ about 21 ms, its fsyncs included.
   section doesn't write again names a page that a copy's reference names
   another page by now, or the catalog names a primary page that's no
   page's copy 0 now (`Stale`, `deps::Closure::stale`), when the file
-  can't take an update, its tree can't be spliced or too few numbers are
-  left past the primary numbers the section names (`Unsound`), when the
+  can't take an update, its tree can't be spliced, too few numbers are
+  left past the primary numbers the section names, or the file would list
+  more numbers than one its size is read for (`entries_read`; `Unsound`),
+  when the
   removal check vetoes (`Removes`), and, in Veto mode while signed
   fields' signatures hold, when it writes the catalog or the form's
   dictionary (`Unplanned`), which no signature allows. `write_file` turns

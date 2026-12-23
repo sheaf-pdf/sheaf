@@ -699,6 +699,45 @@ fn a_rewrite_of_a_sparsely_numbered_file_opens_again() {
     }
 }
 
+/// The kind of the last cross-reference section of the file at `path`,
+/// which opens and holds one page.
+fn kind_of(path: &Path) -> crate::pdf::XrefKind {
+    let bytes = std::fs::read(path).unwrap();
+    let src = (Store::new().open(bytes.into(), BlobKind::file(path, None))).unwrap();
+    assert_eq!(src.page_count(), 1);
+    src.xref().kind
+}
+
+/// A small file whose cross-reference stream lists nearly as many numbers
+/// as a file its size is read for takes sections until one would list more:
+/// that save rewrites it, with a table. It opens again after each.
+#[test]
+fn an_append_past_the_entries_read_is_a_rewrite() {
+    let dir = tempdir();
+    let (first, path) = (dir.join("sparse.pdf"), dir.join("full.pdf"));
+    std::fs::write(&first, sparse((1 << 20) - 6)).unwrap();
+    rewrite_to_path(&rotated(&first), &path).unwrap();
+    assert_eq!(kind_of(&path), crate::pdf::XrefKind::Stream);
+    let mut appended = 0;
+    let last = loop {
+        let mut model = rotated(&path);
+        let answers = AskAnswers::default();
+        let how = SaveHow::Planned;
+        let report = materialize::save_with(&mut model, &path, how, &answers, &NoProgress).unwrap();
+        let kind = kind_of(&path);
+        if report.strategy != Some(StrategyKind::Append) {
+            break (report.strategy, report.why, kind);
+        }
+        assert_eq!(kind, crate::pdf::XrefKind::Stream);
+        appended += 1;
+        assert!(appended < 5, "every save was an Append");
+    };
+    assert!(appended > 0, "no save was an Append");
+    let table = crate::pdf::XrefKind::Table;
+    let rewrite = Some(StrategyKind::Rewrite);
+    assert_eq!(last, (rewrite, vec![Why::BaseUnsound], table));
+}
+
 crate::both_ways!(
     a_stale_xrefstm_is_ignored,
     a_stale_xrefstm_is_ignored_appended: stale_xrefstm
