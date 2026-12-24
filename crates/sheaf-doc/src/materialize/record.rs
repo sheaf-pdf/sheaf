@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::pdf::{Dictionary, LazyPdf, Object, ObjectId, Value, XrefFacts};
+use crate::pdf::{Dictionary, LazyPdf, Object, ObjectId, SECTIONS, Value, XrefFacts};
 use sheaf_util::Checksum;
 
 use super::emit::PdfVersion;
@@ -207,9 +207,12 @@ impl SaveRecord {
     }
 
     /// Whether an update can follow the file: it says what the file holds,
-    /// which reads as its cross-reference sections say, and has some.
+    /// which reads as its cross-reference sections say, and has some, but
+    /// not so many that it might not open with another. The reader counts a
+    /// `/Prev` that leads to no section as one of the [`SECTIONS`] it
+    /// follows, and the record doesn't, so one is left for it.
     pub fn takes_updates(&self) -> bool {
-        self.knows_file() && self.sound && self.xref.sections > 0
+        self.knows_file() && self.sound && (1..SECTIONS - 1).contains(&self.xref.sections)
     }
 
     /// What the History panel shows of the save that wrote it.

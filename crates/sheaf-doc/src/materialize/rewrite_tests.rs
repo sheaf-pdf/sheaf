@@ -738,6 +738,80 @@ fn an_append_past_the_entries_read_is_a_rewrite() {
     assert_eq!(last, (rewrite, vec![Why::BaseUnsound], table));
 }
 
+/// A one-page file of `n` cross-reference tables, each but the first an
+/// update that lists the catalog again. The first's `/Prev` leads to no
+/// section, when it's to have one.
+fn updated(n: usize, dangling: bool) -> Vec<u8> {
+    let mut out = b"%PDF-1.5\n".to_vec();
+    let mut rows = String::from("0000000000 65535 f \n");
+    for (i, object) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        rows += &format!("{:010} 00000 n \n", out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
+    }
+    let mut listed = format!("0 4\n{rows}");
+    let mut prev = String::from(if dangling { " /Prev 20" } else { "" });
+    for _ in 0..n {
+        let at = out.len();
+        let section = format!(
+            "xref\n{listed}trailer\n<< /Size 4 /Root 1 0 R{prev} >>\nstartxref\n{at}\n%%EOF\n"
+        );
+        out.extend_from_slice(section.as_bytes());
+        listed = "1 1\n0000000009 00000 n \n".into();
+        prev = format!(" /Prev {at}");
+    }
+    out
+}
+
+/// A file takes updates while its cross-reference sections, and one more
+/// for a `/Prev` that leads nowhere, are fewer than are read: the save after
+/// that is planned as a Rewrite. It opens again after each.
+#[test]
+fn an_append_past_the_sections_read_is_a_rewrite() {
+    let most = crate::pdf::SECTIONS;
+    let path = tempdir().join("updated.pdf");
+    let sections = || {
+        let bytes = std::fs::read(&path).unwrap();
+        let src = (Store::new().open(bytes.into(), BlobKind::file(&path, None))).unwrap();
+        assert_eq!(src.page_count(), 1);
+        src.xref().sections
+    };
+    let save = |model: &mut Document| {
+        let answers = AskAnswers::default();
+        let how = SaveHow::Planned;
+        let report = materialize::save_with(model, &path, how, &answers, &NoProgress).unwrap();
+        (report.strategy, report.why)
+    };
+    let opens = |n, dangling| {
+        let bytes = updated(n, dangling);
+        (Store::new().open(bytes.into(), BlobKind::file(&path, None))).is_ok()
+    };
+    assert!(opens(most, false) && !opens(most + 1, false));
+    assert!(opens(most - 1, true) && !opens(most, true));
+    let (append, rewrite) = (Some(StrategyKind::Append), Some(StrategyKind::Rewrite));
+    for dangling in [false, true] {
+        std::fs::write(&path, updated(most - 2, dangling)).unwrap();
+        assert_eq!(sections(), most - 2, "{dangling}");
+        let mut model = rotated(&path);
+        assert_eq!(save(&mut model), (append, vec![]), "{dangling}");
+        assert_eq!(sections(), most - 1, "{dangling}");
+
+        // The document that wrote the last section knows, as one opened
+        // anew does.
+        assert!(!model.saved_record().unwrap().takes_updates());
+        let mut model = rotated(&path);
+        let refused = (rewrite, vec![Why::BaseUnsound]);
+        assert_eq!(save(&mut model), refused, "{dangling}");
+        assert_eq!(sections(), 1, "{dangling}");
+    }
+}
+
 crate::both_ways!(
     a_stale_xrefstm_is_ignored,
     a_stale_xrefstm_is_ignored_appended: stale_xrefstm
