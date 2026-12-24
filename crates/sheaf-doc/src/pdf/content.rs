@@ -4,8 +4,8 @@
 //! named when the content is finished against the names a resources
 //! dictionary already binds, [`Reserved`]), a page's streams as one
 //! ([`Concat`], joined by [`Join`], with the places in them, [`Pos`] and
-//! [`SpanAcross`]), what its reading is held to and needs of the resources
-//! ([`Limits`], [`ResCx`]), its splice ([`splice`], [`splice_each`],
+//! [`SpanAcross`]), what its reading needs of the resources and spends
+//! ([`ResCx`], and a [`Budget`](super::Budget)), its splice ([`splice`], [`splice_each`],
 //! [`without_keys`]), which sheaf splices through, and a set of operators
 //! ([`Operators`]), what an interpretation's events are asked for by
 //! ([`super::gfx::Wants`]).
@@ -21,7 +21,7 @@
 //! uses ([`names_used`], [`kept`]). A page's blocks, cuts and splices read
 //! these, as its text bag and its interpretation do through pdf-gfx.
 //!
-//! `crate::content` re-exports them but [`Limits`], [`Join`],
+//! `crate::content` re-exports them but [`Join`],
 //! [`Operators`] and the marked ranges, which only the door names: a page's
 //! blocks keep what they read of a range (`crate::content::KeptRange`).
 //!
@@ -33,7 +33,7 @@ use pdf_objects::Object;
 use super::{Error, Result};
 
 pub use pdf_content_streams::{
-    Balance, Blend, Color, Concat, ContentWriter, FillRule, GState, Join, Kept, Limits, LineCap,
+    Balance, Blend, CodedEnds, Color, Concat, ContentWriter, FillRule, GState, Join, Kept, LineCap,
     LineJoin, Marked, MarkedEvent, MarkedNest, NameSet, Need, Operand, Operators, Paint, Pos,
     Properties, Props, Res, ResBody, ResCx, ResId, ResKind, Reserved, ResourceNeeds, Rewrite,
     SpanAcross, SpliceError, Spliced, TextMode, Tok, balance, kept, marked, name, names_used,

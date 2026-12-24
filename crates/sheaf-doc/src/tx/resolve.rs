@@ -1309,7 +1309,7 @@ impl Resolver<'_> {
                 }
                 // As many as a file opens with (the page tree's limit),
                 // refused before they're made, which takes gigabytes near it.
-                if *count as usize > crate::source::Limits::DEFAULT.page_tree.pages {
+                if *count as usize > crate::pdf::semantics::pages::PAGES {
                     return Err(self.invalid("more blank pages than a file holds"));
                 }
                 let name = match count {

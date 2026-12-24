@@ -96,13 +96,15 @@ use crate::forms::fixture::sample;
 use crate::history::FixedCount;
 use crate::model::{DocState, Document};
 use crate::pdf::content::{Color, Res, ResBody};
-use crate::pdf::fonts::{Descendant, FontKind, FontProgram, Std14};
+use crate::pdf::fonts::{self, Descendant, FontKind, FontProgram, Std14};
 use crate::pdf::forms::{
-    self, Appearance, Error, FieldFont, Limits, MadeWithFallback, PushAppearances, Quadding,
+    self, Appearance, Error, FieldFont, MadeWithFallback, PushAppearances, Quadding,
     ToggleAppearances, Unmade, WidgetLook,
 };
 use crate::pdf::gfx::{BoxBorderStyle, DefaultAppearance, WithFallback};
-use crate::pdf::{Dictionary, LazyPdf, Object, ObjectId, Resolve, Value as PdfValue};
+use crate::pdf::{
+    Budget, Dictionary, LazyPdf, Object, ObjectId, Resolve, Rules, Value as PdfValue,
+};
 use crate::source::Source;
 use crate::store::{BlobKind, Src, Store};
 
@@ -114,9 +116,11 @@ const DUMP: &str = "SHEAF_FIELDS_DUMP";
 /// reading that file alone: to set two runs beside each other.
 const DUMP_ONLY: &str = "SHEAF_FIELDS_DUMP_ONLY";
 
-/// The family's caps, as the dump reads with them: its own defaults, so
-/// its column is the family's reading alone.
-const LIMITS: Limits = Limits::DEFAULT;
+/// What each reading may spend, as the dump reads: the family's own
+/// defaults, so its column is the family's reading alone.
+fn budget() -> Budget {
+    Budget::default()
+}
 
 /// One text widget's appearance as plain data: what the field shows and
 /// how, and its frame. Either reading gives one.
@@ -151,9 +155,7 @@ impl FramePlain {
     fn of_frame(frame: &Frame) -> FramePlain {
         let da = match frame.da.is_empty() {
             true => DefaultAppearance::default(),
-            false => {
-                (DefaultAppearance::parse(&frame.da, &LIMITS.annots.content)).unwrap_or_default()
-            }
+            false => (DefaultAppearance::parse(&frame.da, &mut budget())).unwrap_or_default(),
         };
         FramePlain {
             width: frame.width,
@@ -556,7 +558,7 @@ fn program_name(program: FontProgram) -> &'static str {
 /// `o`, followed where it's a reference.
 fn reached<'o, R: Resolve<'o>>(objects: R, o: &'o Object) -> Option<&'o Object> {
     match o.as_reference() {
-        Some(id) => objects.resolve(id),
+        Some(id) => objects.resolve(id).ok().flatten(),
         None => Some(o),
     }
 }
@@ -601,7 +603,14 @@ where
         return (vec![("font", "none".into())], Ok(helvetica));
     };
     let mut said = vec![("font.name", escaped(name))];
-    let font = match form.field_font(objects, name, &LIMITS, &mut ()) {
+    let font = match form.field_font(
+        objects,
+        name,
+        &fonts::Fonts::default(),
+        Rules::Pdfium,
+        &mut budget(),
+        &mut (),
+    ) {
         Ok(font) => font,
         Err(e) => {
             said.insert(0, ("font", format!("error:{}", appearance::error_kind(&e))));
@@ -628,7 +637,7 @@ where
     said.insert(0, ("font", class));
     said.push(("font.kind", kind_name(font.font().kind()).into()));
     said.push(("font.program", program_name(font.font().program()).into()));
-    if let Ok(Some((dict, _))) = form.font(objects, name, &LIMITS) {
+    if let Ok(Some((dict, _))) = form.font(objects, name, Rules::Pdfium) {
         let (base, encoding) = face_of(objects, dict);
         said.push(("font.base", base));
         said.push(("font.enc", encoding));
@@ -654,7 +663,7 @@ fn family_made(read: &forms::WidgetText<'_>, text: &str, font: &Result<FieldFont
         res,
         &font.layout(),
         &Fallback::SANS.field(),
-        &LIMITS,
+        &mut budget(),
     )?;
     Ok(appearance::Made {
         forms: vec![(Slot::Normal, appearance)],
@@ -677,7 +686,7 @@ fn family_kind_made(read: &FamilyRead<'_>, font: Option<&Result<FieldFont, Error
             down_on,
             down_off,
             ..
-        } = t.make(zapf.ok_or(Unmade::FontNotBindable)?, &LIMITS)?;
+        } = t.make(zapf.ok_or(Unmade::FontNotBindable)?, &mut budget())?;
         let forms = [
             (Slot::Normal, Some(on)),
             (Slot::NormalOff, off),
@@ -700,14 +709,14 @@ fn family_kind_made(read: &FamilyRead<'_>, font: Option<&Result<FieldFont, Error
     let fonts = WithFallback::new(&layout, &fallback, Fallback::SANS.res());
     let forms = match read {
         FamilyRead::Toggle(_) => unreachable!("a toggle is made above"),
-        FamilyRead::Choice(c) => vec![(Slot::Normal, Some(c.make(res, &fonts, &LIMITS)?))],
+        FamilyRead::Choice(c) => vec![(Slot::Normal, Some(c.make(res, &fonts, &mut budget())?))],
         FamilyRead::Push(p) => {
             let PushAppearances {
                 normal,
                 rollover,
                 down,
                 ..
-            } = p.make(res, &fonts, &LIMITS)?;
+            } = p.make(res, &fonts, &mut budget())?;
             vec![
                 (Slot::Normal, Some(normal)),
                 (Slot::Rollover, rollover),
@@ -1159,15 +1168,18 @@ fn kind_line(
         }
         let widget = &theirs.widgets()[n];
         let read = match kind {
-            "toggle" => {
-                forms::widget_toggle(theirs, widget, cx.objects, &LIMITS).map(FamilyRead::Toggle)
+            "toggle" => forms::widget_toggle(theirs, widget, cx.objects, &mut budget())
+                .map(FamilyRead::Toggle),
+            "push" => {
+                forms::widget_push(theirs, widget, cx.objects, &mut budget()).map(FamilyRead::Push)
             }
-            "push" => forms::widget_push(theirs, widget, cx.objects, &LIMITS).map(FamilyRead::Push),
             _ => match (kinds.choices.entry(i))
-                .or_insert_with(|| forms::field_choice(theirs, cx.objects, &LIMITS))
+                .or_insert_with(|| forms::field_choice(theirs, cx.objects, &mut budget()))
             {
-                Ok(choice) => forms::widget_choice(theirs, widget, choice, cx.objects, &LIMITS)
-                    .map(FamilyRead::Choice),
+                Ok(choice) => {
+                    forms::widget_choice(theirs, widget, choice, cx.objects, &mut budget())
+                        .map(FamilyRead::Choice)
+                }
                 Err(why) => Err(why.clone()),
             },
         };
@@ -1261,7 +1273,7 @@ fn lines_of(path: &str, store: &Arc<Store>, src: &Src) -> Vec<String> {
     let unkept = Unkept::default();
     let objects = Objects::new(pdf, &unkept);
     let family = match pdf.catalog() {
-        Ok(catalog) => forms::read(objects, catalog, &LIMITS),
+        Ok(catalog) => forms::read(objects, catalog, &mut budget()),
         Err(_) => Ok(None),
     };
     let (family, said) = match family {
@@ -1368,7 +1380,7 @@ fn lines_of(path: &str, store: &Arc<Store>, src: &Src) -> Vec<String> {
                     break 'family None;
                 }
                 let widget = &theirs.widgets()[n];
-                let read = match forms::widget_text(theirs, widget, objects, &LIMITS) {
+                let read = match forms::widget_text(theirs, widget, objects, &mut budget()) {
                     Ok(read) => read,
                     Err(why) => {
                         counts.differ += 1;
@@ -1968,13 +1980,14 @@ mod tests {
         assert_eq!(field(&icon, "ours.vs"), "-");
     }
 
-    /// A push button's `/MK /TP` past `i32` is read by both alike: its low
-    /// 32 bits, so `4294967297` is 1, the icon alone, and no caption is
-    /// shown; one that is 0 so (2 to the 32nd) shows its caption.
+    /// A push button's `/MK /TP` past 32 bits is read by both alike, as
+    /// PDFium reads it: 0, the caption alone, where its low 32 bits say the
+    /// icon alone (`4294967297`) as where they're 0. One of 1 shows no
+    /// caption.
     #[test]
     fn a_text_position_past_i32_is_the_familys() {
         let mut f = Form::new(1);
-        for (i, tp) in [(1i64 << 32) + 1, 1 << 32].into_iter().enumerate() {
+        for (i, tp) in [(1i64 << 32) + 1, 1 << 32, 1].into_iter().enumerate() {
             let y = 400.0 - 30.0 * i as f32;
             let push = f.push_button(&format!("push{i}"), 0, [10.0, y, 110.0, y + 20.0], "Go");
             let mk = dictionary! { "CA" => literal("Go"), "TP" => tp };
@@ -1984,7 +1997,7 @@ mod tests {
         let kind = BlobKind::file(Path::new("tp.pdf"), None);
         let src = store.open(f.bytes().into(), kind).unwrap();
         let lines = lines_of("tp.pdf", &store, &src);
-        let captions: Vec<String> = (0..2)
+        let captions: Vec<String> = (0..3)
             .map(|slot| {
                 let push = fields(&lines, slot);
                 assert_eq!(field(&push, "family"), "=", "slot {slot}: {push:?}");
@@ -1992,7 +2005,7 @@ mod tests {
                 field(&push, "caption").to_string()
             })
             .collect();
-        assert_eq!(captions, [text_sum(""), text_sum("Go")]);
+        assert_eq!(captions, [text_sum("Go"), text_sum("Go"), text_sum("")]);
     }
 
     /// Two readings of a button or choice: the family's parts that differ
@@ -2035,7 +2048,7 @@ mod tests {
         // To the cells sheaf lays out, the cap an appearance is made under.
         let cells = crate::forms::read::MAX_LAYOUT_LEN as usize;
         assert_eq!(sample("", 0, Some(u32::MAX)).len(), cells);
-        assert_eq!(appearance::limits().comb_cells, cells);
+        assert_eq!(crate::pdf::forms::COMB_CELLS, cells);
         assert_eq!(sample("", multiline, None).lines().count(), 2);
         assert_eq!(sample("", 0, None), "Sample 123");
     }

@@ -91,9 +91,7 @@
 //!   bounds in it. In vertical writing the column is the one the font's
 //!   metrics give PDFium's way, and where the text space is scaled, which
 //!   the quad's column is but PDFium's isn't, a glyph is held as one
-//!   whose outline isn't known. One file's glyphs, whose program PDFium
-//!   can't load and sheaf reads ([`PROGRAM_DECODED_OTHERWISE`]), may be
-//!   past their tolerance, as many as it says. A glyph PDFium bounds by a
+//!   whose outline isn't known. A glyph PDFium bounds by a
 //!   box with no area, or
 //!   by its outline alone, its font's ascent being its descent, is held
 //!   to its origin; one past its tolerance where another glyph at its
@@ -155,9 +153,10 @@ use sheaf_doc::content::{
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::geom::{Affine, Rect};
 use sheaf_doc::materialize::ObjKey;
+use sheaf_doc::pdf::gfx::{FORM_DEPTH, MARKED, STATES};
 use sheaf_doc::pdf::render::pdfium::PdfiumLock;
 use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
-use sheaf_doc::pdf::{Dictionary, Object, ObjectId, Stream, StreamExt, dictionary};
+use sheaf_doc::pdf::{Budget, Dictionary, Object, ObjectId, Rules, Stream, StreamExt, dictionary};
 use sheaf_doc::serialize::append::{self, Base};
 use sheaf_doc::source::{Limits, PageFacts};
 use sheaf_doc::store::{BlobKind, Src, Store};
@@ -406,7 +405,7 @@ fn compare(name: &str, mut fixture: Fixture) -> Vec<String> {
 /// ([`exact`]).
 #[test]
 fn glyphs_are_where_pdfium_puts_characters() {
-    let depth = Limits::DEFAULT.content.form_depth;
+    let depth = FORM_DEPTH;
     let fixtures = [
         ("operators", fixture::operators()),
         ("fonts", fixture::fonts()),
@@ -624,12 +623,11 @@ fn standard_14_widths_are_pdfium_s_faces_but_where_guessed() {
                 "Encoding" => dictionary! { "Differences" => differences },
             };
             let none = sheaf_doc::pdf::Document::new();
-            let limits = Limits::DEFAULT.fonts();
             let font = Font::read(
                 Objects::new(&none, &Unkept::default()),
                 &dict,
-                &limits,
-                &mut 0,
+                Rules::Pdfium,
+                &mut Budget::default(),
                 &mut (),
             )
             .expect("no stream");
@@ -854,25 +852,6 @@ const UNEXPLAINED: &str = "tests/content_interp_unexplained.tsv";
 /// Set, the glyph boxes tier writes [`UNEXPLAINED`] from what it found.
 const WRITE_UNEXPLAINED: &str = "SHEAF_INTERP_WRITE_UNEXPLAINED";
 
-/// The file whose glyphs held to PDFium's box on every side can't all be,
-/// the program theirs are drawn from, and how many are past their
-/// tolerance, exactly: its TrueType program `482 0 R`'s stream is corrupt,
-/// and sheaf's inflate reads it to its end where zlib's stops ("invalid
-/// distance too far back"), so sheaf reads the program, with what the bad
-/// stretch decodes to, while PDFium, short of it, can't load it and draws
-/// in a substitute face (`NWODGU+TimesNewRoman`). The file's other glyphs
-/// are held as every file's. Greg accepted the allowance by this exact
-/// count (2026-10-24); which reading is right is backlog F27's research,
-/// decided on merit, not by PDFium's recovery.
-const PROGRAM_DECODED_OTHERWISE: (&str, ObjectId, usize) = (
-    "forms/safedocs/5208359.pdf",
-    ObjectId {
-        number: 482,
-        generation: 0,
-    },
-    38,
-);
-
 /// How far from the page, in points, a glyph is compared: frames.rs's
 /// `FAR`, 2^17, where an `f32` still holds 1/64 pt. Farther, a
 /// comparison would measure `f32`, not where the interpreter puts it.
@@ -995,21 +974,24 @@ fn tier<T: Send>(
 }
 
 /// The measures of a page's interpretation a cap bounds, and the cap:
-/// its name in the interpreter's limits as sheaf sets them
-/// ([`Limits::gfx`]), and its value. A form's use is a `Do`, an operator.
+/// its name, of sheaf's two ([`ContentLimits::bounds`]) or the family's
+/// own, and its value. A form's use is a `Do`, an operator; the steps of
+/// work are every operator, glyph and segment, and one for each 64 bytes
+/// interpreted, each of those four held under it alone too.
 type Cap = (&'static str, &'static str, fn(&Limits) -> usize);
-const MEASURES: [Cap; 9] = [
-    ("operators", "operators", |l| l.gfx().operators),
-    ("glyphs", "glyphs", |l| l.gfx().glyphs),
-    ("bytes interpreted", "interpreted", |l| l.gfx().interpreted),
-    ("bytes decompressed", "decompressed", |l| {
-        l.gfx().decompressed
+const MEASURES: [Cap; 10] = [
+    ("operators", "work", |l| l.content.work as usize),
+    ("glyphs", "work", |l| l.content.work as usize),
+    ("bytes interpreted", "work, by 64", |l| {
+        l.content.work as usize * 64
     }),
-    ("path segments", "segments", |l| l.gfx().segments),
-    ("form uses", "operators", |l| l.gfx().operators),
-    ("form depth", "form_depth", |l| l.gfx().form_depth),
-    ("saved states", "states", |l| l.gfx().states),
-    ("marked nesting", "marked", |l| l.gfx().marked),
+    ("bytes decompressed", "memory", |l| l.content.decompressed),
+    ("path segments", "work", |l| l.content.work as usize),
+    ("form uses", "work", |l| l.content.work as usize),
+    ("form depth", "FORM_DEPTH", |_| FORM_DEPTH),
+    ("saved states", "STATES", |_| STATES),
+    ("marked nesting", "MARKED", |_| MARKED),
+    ("steps of work", "work", |l| l.content.work as usize),
 ];
 
 /// What interpreting a file's pages came to.
@@ -1019,7 +1001,7 @@ struct Interpreted {
     /// Pages whose content can't be read, which there's nothing of to
     /// interpret.
     unread: Vec<String>,
-    /// Pages past a cap ([`GfxError::Limit`]).
+    /// Pages past a cap ([`GfxError::Limit`], [`GfxError::Budget`]).
     limited: Vec<String>,
     /// Pages whose content's tokens, or a form's, stop, or that draw an
     /// XObject that can't be read.
@@ -1042,7 +1024,7 @@ struct Interpreted {
     /// ([`FontApprox::boxes`]).
     outlines: [usize; 2],
     /// The most of each of [`MEASURES`] a page came to, and which.
-    most: [(usize, String); 9],
+    most: [(usize, String); 10],
 }
 
 fn interpreted(src: &Src) -> Interpreted {
@@ -1120,6 +1102,10 @@ fn interpreted(src: &Src) -> Interpreted {
                 out.limited.push(format!("{at}: past the cap on {cap}"));
                 continue;
             }
+            Err(Error::Gfx(GfxError::Budget(spent))) => {
+                out.limited.push(format!("{at}: {spent}"));
+                continue;
+            }
             Err(e) => {
                 out.failed.push(format!("{at}: {e}"));
                 continue;
@@ -1139,6 +1125,10 @@ fn interpreted(src: &Src) -> Interpreted {
             summary.deepest_form,
             summary.deepest_q,
             summary.deepest_marked,
+            summary.operators
+                + summary.glyphs
+                + summary.segments
+                + summary.interpreted.div_ceil(64),
         ];
         for (most, n) in out.most.iter_mut().zip(measured) {
             if n > most.0 {
@@ -1161,7 +1151,7 @@ fn every_page_is_interpreted_within_the_caps() {
         return;
     };
     let lim = &Limits::DEFAULT;
-    let mut most: [(usize, String); 9] = Default::default();
+    let mut most: [(usize, String); 10] = Default::default();
     let mut pages: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut unread, mut unbounded) = (0, 0);
     let (mut cycles, mut deep) = (0, 0);
@@ -1455,8 +1445,6 @@ struct Shown {
     /// within the bounds through it of the bounds of PDFium's in it.
     turned: Option<Affine>,
     text: Option<String>,
-    /// The stream of its font's program, where it's a reference.
-    program: Option<ObjectId>,
     /// Its font, as the interpretation holds it, its size and its code:
     /// how PDFium tells a duplicate.
     font: usize,
@@ -1496,25 +1484,6 @@ struct Showing {
 }
 
 /// `font`'s `/BaseFont` and kind, for a line.
-/// The stream `font`'s program is in, where the font is an object: its
-/// descriptor's, or its descendant's, first of `/FontFile`, `/FontFile2`
-/// and `/FontFile3` that's a reference.
-fn program_of(src: &Src, font: &Font) -> Option<ObjectId> {
-    fn dict<'a>(pdf: &'a sheaf_doc::pdf::LazyPdf, o: &'a Object) -> Option<&'a Dictionary> {
-        pdf.dereference(o).ok()?.1.as_dict()
-    }
-    let pdf = src.pdf();
-    let mut font = pdf.get_object(font.id()?).ok()?.as_dict()?;
-    if let Some(descendants) = font.get(b"DescendantFonts") {
-        let first = pdf.dereference(descendants).ok()?.1.as_array()?.first()?;
-        font = dict(pdf, first)?;
-    }
-    let descriptor = dict(pdf, font.get(b"FontDescriptor")?)?;
-    [&b"FontFile"[..], b"FontFile2", b"FontFile3"]
-        .into_iter()
-        .find_map(|key| descriptor.get(key)?.as_reference())
-}
-
 fn font_name(src: &Src, font: &Font) -> String {
     let named = font.id().and_then(|id| {
         let dict = src.pdf().get_object(id).ok()?.as_dict()?;
@@ -1630,7 +1599,6 @@ fn showing(src: &Src, page: &PageFacts, fonts: &Fonts) -> Result<Showing, String
                     let along = trm.a.hypot(trm.b);
                     let s = as_affine(show.start);
                     let unscaled = (s.a, s.b, s.c, s.d) == (1.0, 0.0, 0.0, 1.0);
-                    let program = program_of(src, font);
                     for g in show.glyphs() {
                         let class = Class::of(g.approx, font, trm);
                         let heights = g.approx.heights && class != Class::CidVertical;
@@ -1676,7 +1644,6 @@ fn showing(src: &Src, page: &PageFacts, fonts: &Fonts) -> Result<Showing, String
                             exact,
                             turned: (exact && !quarter).then_some(s),
                             text: g.text().map(|t| t.into_owned()),
-                            program,
                             font: id,
                             size: show.size,
                             code: g.code,
@@ -1864,9 +1831,6 @@ struct Boxes {
     /// Glyphs matched to a character whose code point their text hasn't.
     recoded: usize,
     approx: BTreeMap<String, usize>,
-    /// Of the glyphs past their class's tolerance, those drawn from
-    /// [`PROGRAM_DECODED_OTHERWISE`]'s program.
-    otherwise: usize,
     /// Glyphs past their class's tolerance, those so matched ambiguously
     /// ([`Compared::ambiguous`]), and those unmatched, and characters left
     /// over, it can't say why for: a line each.
@@ -1975,7 +1939,6 @@ impl Boxes {
             Boxes::note(&mut self.ambiguous, line);
         } else {
             compared.wrong += 1;
-            self.otherwise += usize::from(g.program == Some(PROGRAM_DECODED_OTHERWISE.1));
             let decade = (worst.log10() + 2.0).ceil().clamp(0.0, 5.0) as usize;
             compared.wrong_by[decade] += 1;
             Boxes::note(&mut self.wrong, line);
@@ -2260,7 +2223,7 @@ fn glyph_boxes_are_pdfium_characters_on_every_page() {
     let mut leftover: BTreeMap<&str, usize> = BTreeMap::new();
     let mut approx: BTreeMap<String, usize> = BTreeMap::new();
     let (mut pages, mut uncompared, mut far, mut far_chars, mut recoded) = (0, 0, 0, 0, 0);
-    let (mut past, mut decoded_otherwise, mut unheld) = (0, 0, None);
+    let mut past = 0;
     let mut wrong = Vec::new();
     let mut found: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     for (_, path, o) in &files {
@@ -2292,19 +2255,8 @@ fn glyph_boxes_are_pdfium_characters_on_every_page() {
         for line in o.unexplained.iter().chain(&o.ambiguous) {
             eprintln!("{name}: {path} {line}");
         }
-        let of_file: usize = o.classes.values().map(|c| c.wrong).sum();
-        let (otherwise, _, allowed) = PROGRAM_DECODED_OTHERWISE;
-        let lines = o.wrong.iter().map(|l| format!("{path} {l}"));
-        if *path == otherwise && o.otherwise != allowed {
-            unheld = Some(o.otherwise);
-        }
-        if *path == otherwise && o.otherwise == allowed && of_file == allowed {
-            decoded_otherwise += of_file;
-            lines.for_each(|l| eprintln!("{name}: its program decoded otherwise: {l}"));
-        } else {
-            past += of_file;
-            wrong.extend(lines);
-        }
+        past += o.classes.values().map(|c| c.wrong).sum::<usize>();
+        wrong.extend(o.wrong.iter().map(|l| format!("{path} {l}")));
         let by_class: Vec<String> = (o.classes.iter())
             .filter(|(_, c)| c.wrong > 0)
             .map(|(class, c)| format!("{} {}", c.wrong, class.name()))
@@ -2358,11 +2310,7 @@ fn glyph_boxes_are_pdfium_characters_on_every_page() {
     for line in &wrong {
         eprintln!("{name}: {line}");
     }
-    eprintln!(
-        "{name}: {past} glyphs past their class's tolerance, and {decoded_otherwise} in {}, \
-         whose program PDFium can't load and sheaf reads",
-        PROGRAM_DECODED_OTHERWISE.0
-    );
+    eprintln!("{name}: {past} glyphs past their class's tolerance");
     if std::env::var_os(WRITE_UNEXPLAINED).is_some() {
         assert!(
             std::env::var_os(ONLY).is_none(),
@@ -2384,11 +2332,6 @@ fn glyph_boxes_are_pdfium_characters_on_every_page() {
         eprintln!("{name}: {line}");
     }
     assert!(past == 0, "{past} glyphs past their class's tolerance");
-    let (otherwise, program, allowed) = PROGRAM_DECODED_OTHERWISE;
-    assert!(
-        unheld.is_none(),
-        "{otherwise}: {unheld:?} glyphs of {program} R's past their tolerance, not {allowed}",
-    );
     assert_eq!(uncompared, 0, "pages not compared");
     assert!(
         more.is_empty(),

@@ -113,15 +113,11 @@ impl<R: ?Sized> Clone for Objects<'_, R> {
 impl<R: ?Sized> Copy for Objects<'_, R> {}
 
 impl<'a, R: ReadObjects + ?Sized> Resolve<'a> for Objects<'a, R> {
-    fn resolve(&self, id: ObjectId) -> Option<&'a Object> {
-        self.try_resolve(id).ok().flatten()
-    }
-
     /// Object `id` as [`ReadObjects::peek`] lends it, what the source
     /// doesn't keep held by [`Unkept`] and read once: none where there's
     /// no such object, and why where it doesn't read, as [`Objects`]
     /// says.
-    fn try_resolve(&self, id: ObjectId) -> Result<Option<&'a Object>, Unreadable> {
+    fn resolve(&self, id: ObjectId) -> Result<Option<&'a Object>, Unreadable> {
         if let Some(held) = self.unkept.get(id) {
             return Ok(Some(held));
         }
@@ -334,7 +330,7 @@ impl PageContent {
         let cap = lim.content.decompressed;
         let mut ids = Vec::new();
         let mut dicts = Vec::new();
-        let mut join = Join::new(&lim.content.family());
+        let mut join = Join::new(&lim.content.bounds());
         let mut take = |id: ObjectId, stream: &Stream| -> Result<(), ContentFault> {
             let data = stream
                 .decompressed_content_with_limit(join.room())
@@ -441,8 +437,8 @@ pub fn contents(page: &Dictionary) -> Vec<ObjectId> {
 /// The color spaces `resources` names, a page's or a form's `/Resources`
 /// as written, each with its components as pdf-content-streams counts
 /// them, as PDFium does ([`ResCx::read`]), read from `objects` through
-/// [`Objects`] under `lim`'s content caps
-/// ([`ContentLimits::family`](crate::source::ContentLimits::family)), with
+/// [`Objects`] within `lim`'s content caps
+/// ([`ContentLimits::bounds`](crate::source::ContentLimits::bounds)), with
 /// what the source doesn't keep held for this call alone. An object that's
 /// the file's damage isn't there; one that doesn't read for any other
 /// reason (the source's I/O, a password, a cap) is the `Err`.
@@ -460,7 +456,7 @@ pub fn res_cx(
     ResCx::read(
         Objects::new(objects, &unkept),
         resources,
-        &lim.content.family(),
+        &mut lim.content.bounds().budget(),
     )
 }
 

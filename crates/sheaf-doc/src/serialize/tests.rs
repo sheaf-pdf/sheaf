@@ -2116,11 +2116,15 @@ fn containers_take_the_source_s_numbers_first() {
 /// Packing that would leave the cross-reference stream no number a file
 /// may use writes every object on its own instead: four containers from
 /// the fifth number before the last leave it the last, and from the
-/// fourth, none.
+/// fourth, none. The file holds a stream of as many bytes as its section
+/// has rows: the reader takes no more rows than a file has bytes (past
+/// 2^20).
 #[test]
 fn packing_runs_out_of_numbers_writes_plain() {
     let last = super::NUMBERS - 1;
-    let objects = numbered();
+    let mut objects = numbered();
+    let long = Stream::new(dictionary! {}, vec![b'a'; super::NUMBERS as usize]);
+    objects.insert(ObjectId::new(300, 0), long.into());
     let bytes = packed(&objects, &[], last - 4, None).unwrap();
     let pdf = open(&bytes);
     assert!(pdf.base_sound());

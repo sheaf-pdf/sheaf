@@ -35,7 +35,8 @@
 //!
 //! Where PDFium stops quietly, the walk fails: a node met again on its
 //! own path, a `/Parent` chain that loops, and a tree past the caps
-//! ([`PageTreeLimits`](super::PageTreeLimits)) are [`PageTreeError`]s; an
+//! ([`PAGE_DEPTH`](crate::pdf::semantics::pages::PAGE_DEPTH) and
+//! [`PAGES`](crate::pdf::semantics::pages::PAGES)) are [`PageTreeError`]s; an
 //! object on the way that breaks one of the reader's caps or doesn't
 //! decrypt fails the open with the reader's own error. The walk is iterative, so a deep tree is never
 //! deep on the stack.
@@ -47,7 +48,7 @@ use std::sync::Arc;
 use crate::pdf::semantics::pages::{self, Inheritable, Origin, Page, PdfBox, Sourced};
 use crate::pdf::{Dictionary, Error, LazyPdf, Object, ObjectId, Resolve, Unreadable, Value, Why};
 
-use super::{Limits, OpenError, PageTreeError};
+use super::{OpenError, PageTreeError};
 use crate::geom::{Geom, Rect};
 
 /// A page, as the tree lists it.
@@ -107,14 +108,14 @@ pub struct Parent {
 }
 
 /// `pdf`'s pages.
-pub(super) fn table(pdf: &LazyPdf, limits: &Limits) -> Result<Vec<PageFacts>, OpenError> {
+pub(super) fn table(pdf: &LazyPdf) -> Result<Vec<PageFacts>, OpenError> {
     let catalog = pdf.catalog()?;
     let failed = RefCell::new(None);
     let objects = OneHop {
         pdf,
         failed: &failed,
     };
-    let walked = match pages::table(objects, catalog, &limits.semantics()) {
+    let walked = match pages::table(objects, catalog) {
         Ok(walked) => walked,
         Err(error) => return Err(tree_error(error, failed.borrow_mut().take())),
     };
@@ -157,11 +158,7 @@ struct OneHop<'a> {
 }
 
 impl<'a> Resolve<'a> for OneHop<'a> {
-    fn resolve(&self, id: ObjectId) -> Option<&'a Object> {
-        self.pdf.get(id).ok()
-    }
-
-    fn try_resolve(&self, id: ObjectId) -> Result<Option<&'a Object>, Unreadable> {
+    fn resolve(&self, id: ObjectId) -> Result<Option<&'a Object>, Unreadable> {
         let error = match self.pdf.get(id) {
             Ok(object) => return Ok(Some(object)),
             Err(Error::MissingXrefEntry | Error::ObjectNotFound(_)) => return Ok(None),

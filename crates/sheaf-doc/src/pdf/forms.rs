@@ -15,8 +15,8 @@
 //! that holds references lends its dictionary, [`FieldFont::direct`], for
 //! the writer to write as an object), and the fallback font for what
 //! that font can't draw ([`FieldFallback`]: its program and the resource
-//! content names it by; M10 slice 7), under the family's caps
-//! ([`Limits`], [`Cap`]). What comes back is the form XObject's parts
+//! content names it by; M10 slice 7), spending a budget and stopping at
+//! the family's caps ([`Cap`]). What comes back is the form XObject's parts
 //! ([`Appearance`]: its box, its matrix, its content and what that draws
 //! with, by what each is) with the fallback's glyphs it draws
 //! ([`MadeWithFallback`]), or why none could be made ([`Unmade`]); a font
@@ -79,7 +79,7 @@ pub use pdf_forms::appearance::{
     PushAppearances, PushButton, TextField, ToggleAppearances, ToggleButton, Unmade, WidgetLook,
     check_box, combo_box, list_box, push_button, radio_button, text_with_fallback,
 };
-pub use pdf_forms::{Cap, Error, FieldFlags, Limits, Quadding};
+pub use pdf_forms::{COMB_CELLS, Cap, Error, FieldFlags, Quadding};
 #[cfg(test)]
 pub use pdf_forms::{FieldOption, selected_options};
 
@@ -102,28 +102,55 @@ pub use pdf_forms::appearance::{FieldChoice, WidgetChoice, WidgetPush, WidgetTex
 #[cfg(test)]
 pub use pdf_forms::{Field, FieldKind, FieldValue, Form, Widget};
 
-#[cfg(test)]
-use crate::pdf::{Dictionary, Resolve, Streams};
+use super::fonts::Fonts;
+use crate::pdf::{Budget, Dictionary, ObjectId, Resolve, Streams};
 
-/// The rules the family reads a form under in sheaf's tests: PDFium's, the
-/// page view's engine, as for an annotation ([`super::annots`]).
-#[cfg(test)]
+/// The rules the family reads a form and a field's font under: PDFium's,
+/// the page view's engine, as for an annotation ([`super::annots`]).
 const RULES: pdf_objects::pdf_tokenizer::Rules = pdf_objects::pdf_tokenizer::Rules::Pdfium;
 
+/// The font a field whose `/DA` names `name` is drawn in: the entry of that
+/// name in the form's `/DR /Font`, the form the one `catalog` names, or the
+/// standard 14 font the name falls back to where that has none, or there's
+/// no catalog ([`FieldFont::find_in_catalog`], [`FieldFont::find`]); read
+/// from `objects` under PDFium's rules, spending `budget`.
+///
+/// # Errors
+///
+/// An [`Error`]: what it reads can't be read but for the file's damage, or
+/// is past the budget.
+pub fn font<'o, R: Resolve<'o> + Streams + Copy>(
+    objects: R,
+    catalog: Option<&'o Dictionary>,
+    name: &[u8],
+    budget: &mut Budget,
+) -> Result<FieldFont, Error> {
+    let fonts = Fonts::default();
+    match catalog {
+        Some(catalog) => {
+            FieldFont::find_in_catalog(objects, catalog, name, &fonts, RULES, budget, &mut ())
+        }
+        None => {
+            let none: Option<(&'o Dictionary, Option<ObjectId>)> = None;
+            FieldFont::find(objects, none, name, &fonts, RULES, budget, &mut ())
+        }
+    }
+}
+
 /// The form `catalog` names, as the family reads it from `objects` under
-/// PDFium's rules and `limits`: none where it names none, an error where
+/// PDFium's rules, spending `budget`: none where it names none, an error where
 /// what it reads is past one of the caps or can't be read.
 #[cfg(test)]
 pub fn read<'o, R: Resolve<'o>>(
     objects: R,
     catalog: &'o Dictionary,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<Option<Form<'o>>, Error> {
-    Form::read(objects, catalog, RULES, limits)
+    Form::read(objects, catalog, RULES, budget)
 }
 
 /// `field`'s widgets as a group, as the family reads them from `objects`
-/// under PDFium's rules and `limits`: the kind, the flags, whether it has
+/// under PDFium's rules, spending `budget`: the kind, the flags, whether it has
 /// `/Opt`, each widget's on state and export value by its place among the
 /// field's widgets, and each one's state as its `/AS` has it. None for a
 /// field that is neither a check box nor a radio field.
@@ -131,13 +158,13 @@ pub fn read<'o, R: Resolve<'o>>(
 pub fn field_group<'o, R: Resolve<'o>>(
     field: &Field<'o>,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<Option<group::FieldGroup>, Error> {
-    field.group(objects, RULES, limits)
+    field.group(objects, RULES, budget)
 }
 
 /// `widget` of `field`, a text field, as the family reads it for its
-/// appearance from `objects` under PDFium's rules and `limits`: the
+/// appearance from `objects` under PDFium's rules, spending `budget`: the
 /// field's value, flags, maximum length and justification, the widget's
 /// box, `/MK` and border, and its effective `/DA` parsed.
 #[cfg(test)]
@@ -145,13 +172,13 @@ pub fn widget_text<'a, 'o: 'a, R: Resolve<'o> + Streams + Copy>(
     field: &'a Field<'o>,
     widget: &Widget<'o>,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<WidgetText<'a>, Unmade> {
-    pdf_forms::appearance::widget_text(field, widget, objects, RULES, None, limits, &mut ())
+    pdf_forms::appearance::widget_text(objects, field, widget, RULES, None, budget, &mut ())
 }
 
 /// `widget` of `field`, a check box or radio field, as the family reads it
-/// for its appearances from `objects` under PDFium's rules and `limits`:
+/// for its appearances from `objects` under PDFium's rules, spending `budget`:
 /// whether it's a radio button's, its `/MK /CA`, the name its on state goes
 /// under, the widget's box, `/MK` and border, and its effective `/DA`
 /// parsed.
@@ -160,13 +187,13 @@ pub fn widget_toggle<'o, R: Resolve<'o> + Copy>(
     field: &Field<'o>,
     widget: &Widget<'o>,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<WidgetToggle, Unmade> {
-    pdf_forms::appearance::widget_toggle(field, widget, objects, RULES, limits, &mut ())
+    pdf_forms::appearance::widget_toggle(objects, field, widget, RULES, budget, &mut ())
 }
 
 /// `widget` of `field`, a push button field, as the family reads it for its
-/// appearances from `objects` under PDFium's rules and `limits`: its
+/// appearances from `objects` under PDFium's rules, spending `budget`: its
 /// captions, whether its `/H` calls for rollover and down appearances, the
 /// widget's box, `/MK` and border, and its effective `/DA` parsed (a size
 /// of 12 where it has none at all).
@@ -175,26 +202,26 @@ pub fn widget_push<'o, R: Resolve<'o> + Copy>(
     field: &Field<'o>,
     widget: &Widget<'o>,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<WidgetPush, Unmade> {
-    pdf_forms::appearance::widget_push(field, widget, objects, RULES, limits, &mut ())
+    pdf_forms::appearance::widget_push(objects, field, widget, RULES, budget, &mut ())
 }
 
 /// What `field`, a combo box or list box field, shows, as the family reads
-/// it from `objects` under PDFium's rules and `limits`, once for all its
+/// it from `objects` under PDFium's rules, spending `budget`, once for all its
 /// widgets: a combo box's text, or a list box's labels, the options
 /// selected (by `/I` where it agrees with `/V`) and its top.
 #[cfg(test)]
 pub fn field_choice<'o, R: Resolve<'o> + Copy>(
     field: &Field<'o>,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<FieldChoice, Unmade> {
-    pdf_forms::appearance::field_choice(field, objects, RULES, limits, &mut ())
+    pdf_forms::appearance::field_choice(objects, field, RULES, budget, &mut ())
 }
 
 /// `widget` of `field`, a combo box or list box field, as the family reads
-/// it for its appearance from `objects` under PDFium's rules and `limits`:
+/// it for its appearance from `objects` under PDFium's rules, spending `budget`:
 /// what the field shows (`choice`, [`field_choice`]'s), the widget's box,
 /// `/MK` and border, and its effective `/DA` parsed.
 #[cfg(test)]
@@ -203,7 +230,7 @@ pub fn widget_choice<'o, 'c, R: Resolve<'o> + Copy>(
     widget: &Widget<'o>,
     choice: &'c FieldChoice,
     objects: R,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<WidgetChoice<'c>, Unmade> {
-    pdf_forms::appearance::widget_choice(field, widget, choice, objects, RULES, limits, &mut ())
+    pdf_forms::appearance::widget_choice(objects, field, widget, RULES, choice, budget, &mut ())
 }

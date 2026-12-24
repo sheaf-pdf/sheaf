@@ -1,31 +1,22 @@
 //! The caps every reader of a source runs under: one value for all of
-//! them, given to the PDF layer's crates in their own terms at one place
-//! each ([`ContentLimits::family`], [`Limits::fonts`], [`Limits::gfx`],
-//! [`Limits::semantics`]).
+//! them. The PDF layer's crates take three bounds from a caller
+//! ([`Bounds`]: one stream's bytes, a call's memory and its work), and
+//! stop at constants of their own for everything else; the two places that
+//! give them sheaf's are [`ContentLimits::bounds`], for a page's content
+//! and what draws it, and [`Limits::reading`], for the rest of a file.
+//! Each call into the layer has a budget of its own from them.
+
+use crate::pdf::{Bounds, ReadLimits};
 
 /// The caps on reading a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The PDF reader's, on reading its objects: what an object stream or a
-    /// cross-reference stream may decompress to, the sections in the
-    /// `/Prev` chain, object numbers, and the depth of a resolution path
-    /// or a chain of references.
-    pub reader: crate::pdf::ReadLimits,
-    pub page_tree: PageTreeLimits,
+    /// cross-reference stream may decompress to, object numbers, and the
+    /// depth of a resolution path or a chain of references.
+    pub reader: ReadLimits,
     pub forms: FormLimits,
     pub content: ContentLimits,
-}
-
-/// The caps on the page table's walk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageTreeLimits {
-    /// Levels of nodes under the root, and nodes on a `/Parent` chain:
-    /// PDFium's `kMaxPageLevel`.
-    pub depth: usize,
-    /// Pages the tree lists, nodes the walk visits, and a quarter of the
-    /// kids it looks at: PDFium opens fewer than its `kPageMaxNum`,
-    /// 0xFFFFF.
-    pub pages: usize,
 }
 
 /// The caps on reading a form (`forms::read`): past one, the form is
@@ -69,139 +60,49 @@ pub struct FormLimits {
 }
 
 /// The caps on reading a page's content (`content`): past one, the content
-/// can't be read, and an op that needs it fails.
+/// can't be read, and an op that needs it fails. How deep content nests,
+/// an operator's operands, the states `q` saves and how deep forms are
+/// drawn within each other are the PDF layer's own constants, among them
+/// PDFium's `kMaxFormLevel` ([`FORM_DEPTH`](crate::pdf::gfx::FORM_DEPTH)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentLimits {
     /// What a page's streams decompress to, together; where content is
-    /// interpreted, with the forms and fonts it draws, and the work of
-    /// drawing their programs' glyphs, in bytes of charstring and glyph
-    /// data.
+    /// interpreted, with the forms and fonts it draws and what the
+    /// interpreter keeps of them: the memory of one call into the PDF
+    /// layer, and the most one stream of it may come to.
     pub decompressed: usize,
-    /// Operands before an operator. PDFium keeps the last 16; a real
-    /// operator takes at most 33 (`scn` with DeviceN's 32 components and
-    /// a pattern), but a stream may hold runs of numbers no operator ends.
-    pub operands: usize,
-    /// How deep marked content nests: where content is interpreted, every
-    /// range open across a form and what draws it. It's handed to
-    /// pdf-content-streams for arrays and dictionaries too, which stop its
-    /// tokens past 64 levels whatever this says (PDFium reads what's
-    /// deeper as no object), so only a value under 64 lowers that.
-    pub depth: usize,
-    /// An inline image's data, in bytes.
-    pub inline_image: usize,
-    /// How deep Form XObjects are drawn within each other: PDFium's
-    /// `kMaxFormLevel`. A use deeper than this is skipped and reported,
-    /// as PDFium skips it, and the rest of the page is drawn; so is a use
-    /// of a form it's drawn within, at once, where PDFium draws it to
-    /// this depth.
-    pub form_depth: usize,
-    /// Graphics states `q` saved and `Q` hasn't restored, where content is
-    /// interpreted, within each content stream (a form's apart from what
-    /// draws it); elsewhere their balance is only counted. PDFium has no
-    /// cap, so this one only bounds the memory they take, far above any
-    /// real page's.
-    pub states: usize,
-    /// Operators interpreted on a page, and the codes its strings show,
-    /// counted across every use of the forms it draws, so a form drawn
-    /// many times costs each time.
-    pub operators: usize,
-    pub glyphs: usize,
-    /// Bytes of content interpreted on a page, counted as `operators` are,
-    /// so a form of whitespace or comments, which has few operators, still
-    /// costs its length each time it's drawn.
-    pub interpreted: usize,
-    /// Path segments: of all those a page's content paints, counted as
-    /// `operators` are, and of the clip and the path being built together,
-    /// which bounds the memory a path and the clip take.
-    pub segments: usize,
+    /// The steps one call into the PDF layer takes over content: an
+    /// operator, a glyph shown, a path's segment and a font program's
+    /// instruction each one, and 64 bytes scanned one, counted across
+    /// every use of the forms a page draws, so a form drawn many times
+    /// costs each time.
+    pub work: u64,
 }
 
 impl ContentLimits {
-    /// These caps as pdf-content-streams takes them: its defaults, with
-    /// `operands`, `depth` and `inline_image` as here, and its cap on a
-    /// page's joined streams as `decompressed`. Every call into
-    /// pdf-content-streams that takes limits takes them from here: a
-    /// splice and a page's join from the document's, and the names a
-    /// resources dictionary binds from sheaf's defaults
-    /// ([`naming_limits`](crate::content::sink::naming_limits)).
-    pub fn family(&self) -> crate::pdf::content::Limits {
-        let mut limits = crate::pdf::content::Limits::DEFAULT;
-        limits.operands = self.operands;
-        limits.depth = self.depth;
-        limits.inline_image = self.inline_image;
-        limits.content = self.decompressed;
-        limits
+    /// These caps as the PDF layer takes them. Every call into it that
+    /// reads content takes its budget from here.
+    #[must_use]
+    pub const fn bounds(&self) -> Bounds {
+        Bounds::DEFAULT
+            .with_stream_bytes(self.decompressed)
+            .with_memory(self.decompressed)
+            .with_work(self.work)
     }
 }
 
 impl Limits {
-    /// These caps as pdf-fonts takes them: its defaults, with content's
-    /// as [`ContentLimits::family`] gives them, which a font's CMaps and
-    /// a Type 3 font's glyphs are read under, and with the CMaps one
-    /// `/UseCMap` chain may run to as content's `depth`, the cap sheaf
-    /// has always cut that chain by. Every font read through pdf-fonts
-    /// takes its limits from here.
-    pub fn fonts(&self) -> crate::pdf::fonts::Limits {
-        let mut limits = crate::pdf::fonts::Limits::DEFAULT;
-        limits.content = self.content.family();
-        limits.cmaps = self.content.depth;
-        limits
-    }
-
-    /// These caps as pdf-gfx interprets and writes content again under
-    /// them: its defaults, with content's as [`ContentLimits::family`]
-    /// gives them and fonts' as [`Limits::fonts`] does; how deep forms are
-    /// drawn, the states saved, the operators, glyphs, path segments and
-    /// bytes interpreted, and what's decompressed, as content's caps have
-    /// them; and marked content's nesting as content's `depth`, the cap
-    /// sheaf has always held it to. pdf-gfx counts some of them its own
-    /// way: the states one content stream saves, not every stream open;
-    /// every marked range open, a form's with its page's; a path's
-    /// segments with the clip's. And content's `depth` holds less than it
-    /// says: pdf-content-streams fails arrays and dictionaries nested
-    /// past the 64 levels PDFium builds, whatever the cap (512). Every
-    /// interpretation through pdf-gfx takes its limits from here.
-    pub fn gfx(&self) -> crate::pdf::gfx::Limits {
-        let c = &self.content;
-        let mut limits = crate::pdf::gfx::Limits::DEFAULT;
-        limits.content = c.family();
-        limits.fonts = self.fonts();
-        limits.form_depth = c.form_depth;
-        limits.states = c.states;
-        limits.operators = c.operators;
-        limits.glyphs = c.glyphs;
-        limits.segments = c.segments;
-        limits.marked = c.depth;
-        limits.interpreted = c.interpreted;
-        limits.decompressed = c.decompressed;
-        limits
-    }
-
-    /// These caps as pdf-semantics reads the common structures under
-    /// them: its defaults, with the page tree's levels and pages as
-    /// [`PageTreeLimits`] has them and an XMP packet's bytes as the
-    /// reader's `max_decompressed`, the most any stream of a source
-    /// decodes to. A name or number tree is read under pdf-semantics'
-    /// own caps (32 levels, 100,000 nodes), which sheaf has none of its
-    /// own for. Every read through pdf-semantics that takes limits takes
-    /// them from here: the page table and the conformance claims from
-    /// the source's, and a tree's walk, which has no source's to hand,
-    /// from sheaf's defaults.
+    /// These caps as the PDF layer reads what isn't content under them (a
+    /// name or number tree, an annotation, an XMP packet): its defaults,
+    /// with a stream as long as the reader's `max_decompressed`, the most
+    /// any stream of a source decodes to.
     #[must_use]
-    pub const fn semantics(&self) -> crate::pdf::semantics::Limits {
-        let mut limits = crate::pdf::semantics::Limits::DEFAULT;
-        limits.page_depth = self.page_tree.depth;
-        limits.pages = self.page_tree.pages;
-        limits.xmp_bytes = self.reader.max_decompressed;
-        limits
+    pub const fn reading(&self) -> Bounds {
+        Bounds::DEFAULT.with_stream_bytes(self.reader.max_decompressed)
     }
 
     pub const DEFAULT: Limits = Limits {
-        reader: crate::pdf::ReadLimits::DEFAULT,
-        page_tree: PageTreeLimits {
-            depth: 1024,
-            pages: 0xFFFFF - 1,
-        },
+        reader: ReadLimits::DEFAULT,
         forms: FormLimits {
             depth: 32,
             nodes: 100_000,
@@ -220,15 +121,7 @@ impl Limits {
         },
         content: ContentLimits {
             decompressed: 256 << 20,
-            operands: 1 << 16,
-            depth: 512,
-            inline_image: 64 << 20,
-            form_depth: 40,
-            states: 1 << 16,
-            operators: 1 << 24,
-            glyphs: 1 << 24,
-            interpreted: 1 << 30,
-            segments: 1 << 23,
+            work: 1 << 28,
         },
     };
 }
@@ -237,87 +130,31 @@ impl Limits {
 mod tests {
     use super::*;
 
-    /// An interpretation's caps are the family's defaults with each of
-    /// sheaf's content caps in its place, every field of sheaf's taken
-    /// once: what each one of sheaf's is changed to, `gfx()` gives, and no
-    /// other field of the family's moves with it.
+    /// Each of sheaf's caps reaches the bound it's for, and no other.
     #[test]
-    fn an_interpretation_s_limits_are_the_family_s_with_sheaf_s_caps() {
-        let family = crate::pdf::gfx::Limits::DEFAULT;
+    fn the_layer_s_bounds_are_sheaf_s_caps() {
         let lim = Limits::DEFAULT;
-        let gfx = lim.gfx();
-        assert_eq!(gfx.content, lim.content.family());
-        assert_eq!(gfx.fonts, lim.fonts());
-        let ours = |g: &crate::pdf::gfx::Limits| {
-            [
-                g.form_depth,
-                g.states,
-                g.operators,
-                g.glyphs,
-                g.segments,
-                g.marked,
-                g.interpreted,
-                g.decompressed,
-            ]
+        let with = |stream, memory, work| {
+            Bounds::DEFAULT
+                .with_stream_bytes(stream)
+                .with_memory(memory)
+                .with_work(work)
         };
-        let c = &lim.content;
         assert_eq!(
-            ours(&gfx),
-            [
-                c.form_depth,
-                c.states,
-                c.operators,
-                c.glyphs,
-                c.segments,
-                c.depth,
-                c.interpreted,
-                c.decompressed,
-            ]
+            lim.content.bounds(),
+            with(256 << 20, 256 << 20, 1 << 28),
+            "a page's content"
         );
-        // Sheaf's numbers aren't the family's, so each above is sheaf's.
-        let unlike = (ours(&family).into_iter().zip(ours(&gfx))).filter(|(f, g)| f != g);
-        assert_eq!(unlike.count(), 7, "all but form_depth, 40 in both");
-        assert_eq!(family.form_depth, c.form_depth);
+        assert_eq!(lim.reading(), Bounds::DEFAULT, "the rest of a file");
 
-        // Each of sheaf's caps moves its own field and no other.
-        type Set = fn(&mut ContentLimits, usize);
-        let sets: [(&str, Set); 11] = [
-            ("decompressed", |c, n| c.decompressed = n),
-            ("operands", |c, n| c.operands = n),
-            ("depth", |c, n| c.depth = n),
-            ("inline_image", |c, n| c.inline_image = n),
-            ("form_depth", |c, n| c.form_depth = n),
-            ("states", |c, n| c.states = n),
-            ("operators", |c, n| c.operators = n),
-            ("glyphs", |c, n| c.glyphs = n),
-            ("interpreted", |c, n| c.interpreted = n),
-            ("segments", |c, n| c.segments = n),
-            ("none", |_, _| {}),
-        ];
-        for (name, set) in sets {
-            let mut moved = Limits::DEFAULT;
-            set(&mut moved.content, 7);
-            let g = moved.gfx();
-            assert_eq!(g.content, moved.content.family(), "{name}");
-            assert_eq!(g.fonts, moved.fonts(), "{name}");
-            let c = &moved.content;
-            let want = [
-                c.form_depth,
-                c.states,
-                c.operators,
-                c.glyphs,
-                c.segments,
-                c.depth,
-                c.interpreted,
-                c.decompressed,
-            ];
-            assert_eq!(ours(&g), want, "{name}");
-        }
-        // What sheaf has no cap of is the family's.
-        let mut reader = Limits::DEFAULT;
-        reader.reader.max_depth = 3;
-        reader.forms.depth = 3;
-        reader.page_tree.depth = 3;
-        assert_eq!(reader.gfx(), gfx);
+        let mut moved = lim;
+        moved.content.decompressed = 7;
+        assert_eq!(moved.content.bounds(), with(7, 7, 1 << 28));
+        assert_eq!(moved.reading(), lim.reading());
+        moved.content.work = 9;
+        assert_eq!(moved.content.bounds(), with(7, 7, 9));
+        moved.reader.max_decompressed = 11;
+        assert_eq!(moved.content.bounds(), with(7, 7, 9));
+        assert_eq!(moved.reading(), Bounds::DEFAULT.with_stream_bytes(11));
     }
 }

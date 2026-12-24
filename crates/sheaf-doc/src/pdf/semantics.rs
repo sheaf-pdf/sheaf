@@ -2,8 +2,8 @@
 //! a mark is made at ([`date`]), name and number trees read and written
 //! ([`tree`]), the page tree's walk ([`pages`]) and what a file's XMP
 //! metadata claims it conforms to ([`xmp`]), each under PDFium's rules
-//! where the family has rules to choose, and under the caller's caps
-//! ([`Limits`]). The walks tell what they read past to a sink of
+//! where the family has rules to choose, spending the caller's budget
+//! where what it reads isn't bounded by the family's own caps. The walks tell what they read past to a sink of
 //! [`Fault`]s; sheaf's own callers want none (`()`) but the claims', which
 //! tells a packet it can't read from one that claims nothing.
 //!
@@ -12,7 +12,7 @@
 //! [`Streams`](super::Streams): `crate::content::Objects` is any of
 //! sheaf's sources as both.
 
-pub use pdf_semantics::{Fault, Limits};
+pub use pdf_semantics::Fault;
 
 /// The date and time by the clock, written as a PDF date (7.9.4).
 pub mod date {
@@ -25,9 +25,10 @@ pub mod date {
 }
 
 /// Name and number trees (7.9.6, 7.9.7): each entry in the tree's order,
-/// every node read once, under [`Limits::tree_depth`] and
-/// [`Limits::tree_nodes`]; and a tree written as one root, sorted.
+/// every node read once, at most [`TREE_DEPTH`](tree::TREE_DEPTH) levels
+/// down, a node a step of the budget's work; and a tree written as one root, sorted.
 pub mod tree {
+    pub use pdf_semantics::TREE_DEPTH;
     pub use pdf_semantics::tree::{
         Names, Numbers, WriteError, names, numbers, write_names, write_numbers,
     };
@@ -43,12 +44,14 @@ pub mod pages {
         Attribute, Error, Inheritable, Origin, Page, Pages, Parents, PdfBox, Sourced,
     };
 
-    use super::Limits;
+    pub use pdf_semantics::{PAGE_DEPTH, PAGES};
+
     use crate::pdf::{Dictionary, Resolve};
 
     /// The pages of the tree `catalog`'s `/Pages` names, read from
-    /// `objects` under PDFium's rules and `limits`' `page_depth` and
-    /// `pages`.
+    /// `objects` under PDFium's rules: at most [`PAGE_DEPTH`] levels of
+    /// nodes, PDFium's `kMaxPageLevel`, and [`PAGES`] pages, as PDFium opens
+    /// fewer than its `kPageMaxNum`.
     ///
     /// # Errors
     ///
@@ -58,9 +61,8 @@ pub mod pages {
     pub fn table<'o, R: Resolve<'o>>(
         objects: R,
         catalog: &'o Dictionary,
-        limits: &Limits,
     ) -> Result<Pages<'o>, Error> {
-        pdf_semantics::pages::pages(objects, catalog, Rules::Pdfium, limits, &mut ())
+        pdf_semantics::pages::pages(objects, catalog, Rules::Pdfium, &mut ())
     }
 }
 
@@ -69,12 +71,12 @@ pub mod pages {
 pub mod xmp {
     pub use pdf_semantics::xmp::{ClaimError, Claims, Conformance, Error, PdfA, PdfUa, XmpWhy};
 
-    use super::{Fault, Limits};
+    use super::Fault;
     use crate::pdf::fault::Sink;
-    use crate::pdf::{Dictionary, Resolve, Streams};
+    use crate::pdf::{Budget, Dictionary, Resolve, Streams};
 
     /// The claims of the packet `catalog`'s `/Metadata` names, its stream
-    /// decoded by `objects` under `limits`' `xmp_bytes`: none where the
+    /// decoded by `objects` within `budget`: none where the
     /// catalog names no stream. [`Claims::conformance`] reads them.
     /// `sink` hears what's read past: an attribute or a claim's value that
     /// doesn't read, which is as though it weren't written, and a packet
@@ -85,17 +87,17 @@ pub mod xmp {
     /// # Errors
     ///
     /// An [`Error`]: the stream, or the way to it, doesn't read; it's past
-    /// the cap; or its XML stops making sense, the error holding what was
+    /// the budget; or its XML stops making sense, the error holding what was
     /// claimed before there.
     // A packet is read once a file, and its error holds what's read.
     #[allow(clippy::result_large_err)]
     pub fn claims<'o, O: Resolve<'o> + Streams, S: Sink<Fault> + ?Sized>(
         objects: O,
         catalog: &'o Dictionary,
-        limits: &Limits,
+        budget: &mut Budget,
         sink: &mut S,
     ) -> Result<Option<Claims>, Error> {
-        pdf_semantics::xmp::read_from(objects, catalog, limits, sink)
+        pdf_semantics::xmp::read_from(objects, catalog, budget, sink)
     }
 }
 
@@ -107,7 +109,9 @@ mod tests {
     use pdf_semantics::date::{Date, Offset};
 
     use super::*;
-    use crate::pdf::{Dictionary, Object, ObjectId, Unreadable, Why, dictionary, literal};
+    use crate::pdf::{
+        Bounds, Budget, Dictionary, Object, ObjectId, Unreadable, Why, dictionary, literal,
+    };
 
     #[test]
     fn now_reads_back_as_a_date_in_ut_to_the_second() {
@@ -136,7 +140,7 @@ mod tests {
         .unwrap();
         let root = Object::from(written);
         let objects: BTreeMap<ObjectId, Object> = BTreeMap::new();
-        let read: Vec<(&[u8], &Object)> = tree::names(&objects, &root, &Limits::DEFAULT, ())
+        let read: Vec<(&[u8], &Object)> = tree::names(&objects, &root, Budget::default(), ())
             .map(Result::unwrap)
             .collect();
         let keys: Vec<&[u8]> = read.iter().map(|(k, _)| *k).collect();
@@ -165,7 +169,7 @@ mod tests {
         let root = Object::from(dictionary! {
             "Kids" => vec![Object::reference(2), Object::reference(3)],
         });
-        let read: Vec<(i64, &Object)> = tree::numbers(&objects, &root, &Limits::DEFAULT, ())
+        let read: Vec<(i64, &Object)> = tree::numbers(&objects, &root, Budget::default(), ())
             .map(Result::unwrap)
             .collect();
         assert_eq!(read, [(0, &literal("i")), (4, &literal("A"))]);
@@ -215,7 +219,7 @@ mod tests {
             (id(9), Object::from(Dictionary::new())),
         ]);
         let catalog = dictionary! { "Pages" => Object::reference(2) };
-        let table = pages::table(&objects, &catalog, &Limits::DEFAULT).unwrap();
+        let table = pages::table(&objects, &catalog).unwrap();
         assert_eq!((table.len(), table.counted()), (3, 3));
         let [first, second, third] = [0, 1, 2].map(|i| table.get(i).unwrap());
         assert_eq!((first.id, first.repeat, second.repeat), (Some(id(3)), 0, 1));
@@ -235,7 +239,7 @@ mod tests {
         assert_eq!(third.media_box().value, pages::PdfBox::LETTER);
 
         let none = dictionary! { "Type" => Object::name("Catalog") };
-        let error = pages::table(&objects, &none, &Limits::DEFAULT).unwrap_err();
+        let error = pages::table(&objects, &none).unwrap_err();
         assert_eq!(error, pages::Error::NoPages);
     }
 
@@ -263,7 +267,7 @@ mod tests {
             )),
         });
         let catalog = dictionary! { "Metadata" => Object::reference(5) };
-        let claims = xmp::claims(file, &catalog, &Limits::DEFAULT, &mut ())
+        let claims = xmp::claims(file, &catalog, &mut Budget::default(), &mut ())
             .unwrap()
             .unwrap();
         let conformance = claims.conformance().unwrap();
@@ -274,13 +278,12 @@ mod tests {
 
         let none = dictionary! { "Type" => Object::name("Catalog") };
         assert_eq!(
-            xmp::claims(file, &none, &Limits::DEFAULT, &mut ()).unwrap(),
+            xmp::claims(file, &none, &mut Budget::default(), &mut ()).unwrap(),
             None
         );
 
-        let mut small = Limits::DEFAULT;
-        small.xmp_bytes = 16;
-        let error = xmp::claims(file, &catalog, &small, &mut ()).unwrap_err();
+        let mut small = Bounds::DEFAULT.with_stream_bytes(16).budget();
+        let error = xmp::claims(file, &catalog, &mut small, &mut ()).unwrap_err();
         assert_eq!(error.why, xmp::XmpWhy::TooLong);
     }
 }

@@ -15,7 +15,7 @@
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use super::{DaFont, Frame, Made, Slot, frame, limits};
+use super::{DaFont, Frame, Made, Slot, frame, making};
 use crate::content::{Fallback, Glyphs};
 use crate::forms::field::{Choice, FieldKind, Value, choice_texts, value_changed};
 use crate::model::{DocState, FieldNode, Terminal, Widget};
@@ -168,7 +168,7 @@ pub fn selected_by_value(term: &Terminal) -> Vec<usize> {
 /// `look`'s appearance in `font`, and the fallback font
 /// ([`Fallback::SANS`]) for what that can't draw: its `/DA` parsed (none,
 /// or one that doesn't parse, is the empty one), then pdf-forms' maker
-/// under [`limits`] ([`combo_box`], with its drop button, or [`list_box`]),
+/// within [`making`] ([`combo_box`], with its drop button, or [`list_box`]),
 /// each grapheme cluster in the first of the two that draws the whole of
 /// it. The fallback records each glyph it's drawn in
 /// ([`Fallback::recording`]): what's made is one form, `/N`'s
@@ -177,10 +177,9 @@ pub fn selected_by_value(term: &Terminal) -> Vec<usize> {
 /// recorded before the refusal, go with it. A cluster neither draws is
 /// [`Unmade::Unencodable`] in a combo box's text,
 /// [`Unmade::UnencodableOption`] in a list box's line; more options listed
-/// from the top than [`limits`]' `items` is [`Unmade::Limit`].
+/// from the top than [`making`] allows is [`Unmade::Budget`].
 pub(super) fn make(look: &ChoiceLook, font: DaFont) -> Result<Made, Unmade> {
-    let limits = limits();
-    let da = look.frame.da(&limits);
+    let da = look.frame.da();
     let widget = look.frame.widget();
     let recorded = Mutex::new(Glyphs::new());
     let layout = font.font.layout();
@@ -193,7 +192,7 @@ pub(super) fn make(look: &ChoiceLook, font: DaFont) -> Result<Made, Unmade> {
             &da,
             font.res,
             &fonts,
-            &limits,
+            &mut making().budget(),
         )?,
         ChoiceShows::List {
             options,
@@ -204,7 +203,14 @@ pub(super) fn make(look: &ChoiceLook, font: DaFont) -> Result<Made, Unmade> {
             let mut list = ListBox::new(&labels);
             list.selected = selected;
             list.top = *top;
-            list_box(&list, &widget, &da, font.res, &fonts, &limits)?
+            list_box(
+                &list,
+                &widget,
+                &da,
+                font.res,
+                &fonts,
+                &mut making().budget(),
+            )?
         }
     };
     let glyphs = recorded

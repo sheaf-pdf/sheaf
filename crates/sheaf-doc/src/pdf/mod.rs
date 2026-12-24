@@ -45,12 +45,17 @@ pub use error::{DecryptionError, Error, Limit, Result};
 #[cfg(any(test, feature = "fixtures"))]
 pub use pdf_crypt::Ivs;
 pub use pdf_crypt::{Changes, KeyCheck, Method, Password, Permissions, Printing, Protection};
+/// An object followed already, as PDFium's `GetInteger` has it.
+pub use pdf_objects::access::pdfium_integer_of;
+pub use pdf_objects::limits::{Bounds, Budget, BudgetExhausted};
 pub use pdf_objects::{
     Data, Dict as Dictionary, Entry as DictEntry, Form as StringFormat, Name, Object, ObjectId,
-    Resolve, SmallBytes, Span, Str, Stream, Streams, Unreadable, Value, Why, resolve_fn,
+    Resolve, Rules, SmallBytes, Span, Str, Stream, Streams, Unreadable, Value, Why, resolve_fn,
 };
 pub use pdf_structure::{ByteSource, FileBytes};
-pub use reader::{Handover, LazyPdf, RawCopies, ReadLimits, XrefFacts, XrefKind};
+pub use reader::{
+    Handover, LazyPdf, RawCopies, ReadLimits, SECTIONS, XrefFacts, XrefKind, entries_read,
+};
 pub use stream::{StreamExt, deflate, deflate_best, deflate_fast, deflate_options, inflate};
 
 /// Where a family reader tells what it read past and went on: a [`Sink`]

@@ -7,7 +7,7 @@
 //! the rest can refuse them). What a flatten draws of one is the form its
 //! appearances ([`Appearances`]) name, placed on its box by the family's
 //! placement ([`placement`]). These take any resolver of the family's and
-//! the caps to read under; which objects of a source they read, and
+//! a budget to spend; which objects of a source they read, and
 //! sheaf's caps, are `crate::source::annots`.
 //!
 //! **Appearances.** An appearance as the parts of the form XObject that
@@ -29,11 +29,11 @@
 //! dictionary (`plan_flatten`) aren't used.
 
 use super::gfx::{Matrix, Rect};
-use crate::pdf::{Dictionary, ObjectId, Resolve};
+use crate::pdf::{Budget, Dictionary, ObjectId, Resolve};
 
 pub use pdf_annots::{
     Annot, AnnotColor, AnnotFlags, AnnotSubtype, AppearanceEntry, Appearances, AttachmentIcon,
-    BorderStyle, Cap, Error, FileAttachmentAnnot, FreeTextIntent, Limits, LineEnding, LineIntent,
+    BorderStyle, Cap, Error, FileAttachmentAnnot, FreeTextIntent, LineEnding, LineIntent,
     PolyIntent, PolyKind, ReplyKind, ShapeKind, StampName, SynthesizedAp, TextMarkupKind,
     TypedAnnot,
 };
@@ -49,21 +49,27 @@ pub use pdf_annots::{
     synth_shape, synth_text_markup,
 };
 
+/// The most actions an annotation's chain may hold: past it the annotation
+/// is refused, read whole.
+#[cfg(test)]
+pub use pdf_semantics::ACTION_CHAIN;
+
 /// The rules sheaf reads an annotation under: PDFium's, the page view's
 /// engine.
 const RULES: pdf_objects::pdf_tokenizer::Rules = pdf_objects::pdf_tokenizer::Rules::Pdfium;
 
 /// Annotation `dict`, object `id` (None for one written in a page's
 /// `/Annots`), as the family reads it whole from `objects` under PDFium's
-/// rules and `limits`: an error where what it reads is past one of the
-/// caps, or a string it reads is still encrypted.
+/// rules, spending `budget`: an error where what it reads is past one of
+/// the family's caps or the budget, or a string it reads is still
+/// encrypted.
 pub fn read<'o, R: Resolve<'o>>(
     objects: R,
     dict: &'o Dictionary,
     id: Option<ObjectId>,
-    limits: &Limits,
+    budget: &mut Budget,
 ) -> Result<Annot<'o>, Error> {
-    Annot::from_dict_with(objects, dict, id, RULES, limits, &mut ())
+    Annot::from_dict_with(objects, dict, id, RULES, budget, &mut ())
 }
 
 /// Annotation `dict`'s appearances alone (`/AP` and `/AS`), as [`read`]
@@ -74,14 +80,13 @@ pub fn appearances<'o, R: Resolve<'o>>(
     objects: R,
     dict: &'o Dictionary,
     id: Option<ObjectId>,
-    limits: &Limits,
 ) -> Result<Option<Appearances>, Error> {
-    Appearances::read(objects, dict, id, RULES, limits)
+    Appearances::read(objects, dict, id, RULES)
 }
 
 /// Form `form`, an annotation's appearance, placed on `rect` as ISO
 /// 32000-2 §12.5.5 places one, by the family's reading
-/// (`stream_placement_matrix`, under PDFium's rules and `limits`): the
+/// (`stream_placement_matrix`, under PDFium's rules): the
 /// form's `/BBox`, its `/Matrix` (the identity where it has none), and the
 /// matrix that takes the box the second makes of the first onto `rect`.
 /// None where it isn't a form with a box, or that box has no area.
@@ -89,9 +94,8 @@ pub fn placement<'o, R: Resolve<'o>>(
     objects: R,
     form: ObjectId,
     rect: Rect,
-    limits: &Limits,
 ) -> Option<(Rect, Matrix, Matrix)> {
-    pdf_annots::stream_placement_matrix(objects, form, rect, limits)
+    pdf_annots::stream_placement_matrix(objects, form, rect, RULES)
         .ok()
         .flatten()
 }

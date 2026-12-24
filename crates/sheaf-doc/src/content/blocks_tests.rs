@@ -6,15 +6,20 @@
 
 use std::sync::Arc;
 
-use crate::pdf::content as family;
+use crate::pdf::content::{self as family, CodedEnds};
 use crate::pdf::{
-    Dictionary, Document as Pdf, Object, ObjectId, Stream, StreamExt, dictionary, literal,
+    Budget, Dictionary, Document as Pdf, Object, ObjectId, Stream, StreamExt, dictionary, literal,
 };
 
 use super::*;
 use crate::source::Limits;
 
 const LIM: &Limits = &Limits::DEFAULT;
+
+/// What one reading of content may spend, under sheaf's limits.
+fn budget() -> Budget {
+    LIM.content.bounds().budget()
+}
 
 /// The marked ranges of `streams`, as pdf-content-streams finds them under
 /// sheaf's limits, named lists looked up in `props`.
@@ -26,7 +31,8 @@ fn found<'p>(
         &Concat::new(streams),
         props,
         &ResCx::none(),
-        &LIM.content.family(),
+        CodedEnds::default(),
+        &mut budget(),
     )
 }
 
@@ -118,21 +124,9 @@ fn marked_content_must_balance() {
             kind: SyntaxErrorKind::Marked
         }
     );
-    let deep = Limits {
-        content: crate::source::ContentLimits {
-            depth: 2,
-            ..LIM.content
-        },
-        ..*LIM
-    };
-    let e = family::marked(
-        &Concat::new(&[b"/A BMC /B BMC /C BMC EMC EMC EMC"]),
-        &props,
-        &ResCx::none(),
-        &deep.content.family(),
-    )
-    .unwrap_err();
-    assert_eq!(e.kind, SyntaxErrorKind::Depth);
+    let deep = |n: usize| [b"/A BMC ".repeat(n), b"EMC ".repeat(n)].concat();
+    assert_eq!(found(&[&deep(512)], &props).unwrap().len(), 512);
+    assert_eq!(kind(&deep(513)).kind, SyntaxErrorKind::Depth);
     // Marked content inside a string or an inline image isn't.
     assert!(found(&[b"(EMC) Tj BI /W 3 /H 1 /CS /G /BPC 8 ID EMC EI"], &props).is_ok());
 }
@@ -141,7 +135,7 @@ fn marked_content_must_balance() {
 #[test]
 fn balance_is_the_q_count() {
     let counts = |c: &Concat| {
-        let b = balance(c, &ResCx::none(), &LIM.content.family()).unwrap();
+        let b = balance(c, &ResCx::none(), CodedEnds::default(), &mut budget()).unwrap();
         (b.net, b.min_prefix)
     };
     let of = |s: &[u8]| counts(&Concat::new(&[s]));
@@ -168,13 +162,13 @@ fn balance_is_the_q_count() {
 /// that `Q`, it takes together, the `Q` kept.
 #[test]
 fn an_artifacts_cuts_keep_the_q_it_opens_with() {
-    let (res, lim) = (ResCx::none(), LIM.content.family());
+    let (res, ends) = (ResCx::none(), CodedEnds::default());
     let s: &[u8] = b"q 0 g /Artifact <</Subtype /Header>> BDC Q q 1 0 0 1 9 9 cm /X0 Do Q EMC 1 g";
     let c = Concat::new(&[s]);
     let header = found(&[s], &Properties::default()).unwrap()[0].span;
     // Alone, it would end the page's `q`.
     assert!(matches!(
-        splice(&c, &res, &lim, &[header]),
+        splice(&c, &res, ends, &[header], &mut budget()),
         Err(SpliceError::Unsafe(_))
     ));
     let pagination = Pagination {
@@ -191,7 +185,7 @@ fn an_artifacts_cuts_keep_the_q_it_opens_with() {
             span_of(s, b" q 1 0 0 1 9 9 cm /X0 Do Q EMC")
         ]
     );
-    let kept = splice(&c, &res, &lim, &cuts).unwrap();
+    let kept = splice(&c, &res, ends, &cuts, &mut budget()).unwrap();
     assert_eq!(kept[0], &b"q 0 g Q 1 g"[..]);
     // A range with no `Q` to keep is one cut.
     let plain = Pagination {
@@ -209,14 +203,14 @@ fn an_artifacts_cuts_keep_the_q_it_opens_with() {
 /// [`private::LIST_KEYS`]: crate::private::LIST_KEYS
 #[test]
 fn a_list_loses_sheafs_private_keys() {
-    let (res, lim) = (ResCx::none(), LIM.content.family());
+    let (res, ends) = (ResCx::none(), CodedEnds::default());
     // `s` with the list of the range `part` written again without them.
     let made = |s: &[u8], part: &[u8]| {
         let c = Concat::new(&[s]);
         let keys = crate::private::LIST_KEYS;
-        let rewrite = without_keys(&c, &res, &lim, span_of(s, part), &keys);
+        let rewrite = without_keys(&c, &res, ends, span_of(s, part), &keys, &mut budget());
         let rewrite = rewrite.unwrap().unwrap();
-        let streams = Spliced::default().streams(&c, &res, &lim, &[rewrite]);
+        let streams = Spliced::default().streams(&c, &res, ends, &[rewrite], &mut budget());
         streams.unwrap().unwrap().remove(0).into_owned()
     };
     // With no space between entries.
@@ -261,7 +255,14 @@ fn names_used_are_by_category() {
         /Artifact BMC /F9 1 Tf EMC";
     let c = Concat::new(&[s]);
     let except = [span_of(s, b"/Artifact BMC /F9 1 Tf EMC")];
-    let names = names_used(&c, &ResCx::none(), &LIM.content.family(), &except).unwrap();
+    let names = names_used(
+        &c,
+        &ResCx::none(),
+        CodedEnds::default(),
+        &except,
+        &mut budget(),
+    )
+    .unwrap();
     let of = |kind| names.of(kind).collect::<Vec<_>>();
     assert_eq!(of(ResKind::ExtGState), [b"GS0"]);
     assert_eq!(of(ResKind::Font), [b"F1"]);

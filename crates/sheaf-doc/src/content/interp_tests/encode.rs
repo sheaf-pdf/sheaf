@@ -20,6 +20,7 @@ use crate::content::interp::{
 use crate::content::{
     Balance, Concat, Fonts, NameSet, ResCx, Tok, balance, names_used, res_cx, tokens,
 };
+use crate::pdf::content::CodedEnds;
 use crate::pdf::gfx::{ClipPart, ImageDrawn, UseId};
 use crate::pdf::{Object, ObjectId, StreamExt};
 use crate::source::Limits;
@@ -223,11 +224,12 @@ pub(super) fn assert_alike(before: &[Seen], after: &[Seen], what: &str) {
 fn facts(f: &Fixture, content: &[u8], resources: Option<&Object>) -> (Balance, NameSet) {
     let lim = &Limits::DEFAULT;
     let res = res_cx(&f.pdf, resources, lim).expect("its resources read");
-    let family = lim.content.family();
-    assert!(tokens(content, &res, &family).all(|t| t.is_ok()));
+    let budget = || lim.content.bounds().budget();
+    let ends = CodedEnds::default();
+    assert!(tokens(content, &res, budget()).all(|t| t.is_ok()));
     let content = Concat::new(&[content]);
-    let balance = balance(&content, &res, &family).expect("its tokens read");
-    let names = names_used(&content, &res, &family, &[]).expect("its tokens read");
+    let balance = balance(&content, &res, ends, &mut budget()).expect("its tokens read");
+    let names = names_used(&content, &res, ends, &[], &mut budget()).expect("its tokens read");
     (balance, names)
 }
 
@@ -420,7 +422,7 @@ fn an_inline_image_is_written_where_it_ends_whatever_follows() {
     ]
     .concat();
     let (none, lim) = (ResCx::none(), Limits::DEFAULT);
-    let read: Vec<_> = (tokens(&bytes, &none, &lim.content.family()))
+    let read: Vec<_> = (tokens(&bytes, &none, lim.content.bounds().budget()))
         .map(Result::unwrap)
         .collect();
     let ei = bytes.windows(2).position(|w| w == b"EI").unwrap();
@@ -450,7 +452,6 @@ thread_local! {
 fn pieces(f: &Fixture) -> Vec<Vec<u8>> {
     let lim = &Limits::DEFAULT;
     let res = res_cx(&f.pdf, f.resources(), lim).expect("its resources read");
-    let family = lim.content.family();
     let forms = (f.pdf.objects.values())
         .filter_map(Object::as_stream)
         .filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name) == Some(b"Form"))
@@ -458,7 +459,7 @@ fn pieces(f: &Fixture) -> Vec<Vec<u8>> {
     let mut pieces = Vec::new();
     for content in std::iter::once(f.content().into_bytes()).chain(forms) {
         let mut from = None;
-        for token in tokens(&content, &res, &family) {
+        for token in tokens(&content, &res, lim.content.bounds().budget()) {
             let (at, tok) = token.expect("the fixture's tokens read");
             pieces.push(content[at.clone()].to_vec());
             let start = *from.get_or_insert(at.start);

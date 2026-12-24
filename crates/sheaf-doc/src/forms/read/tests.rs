@@ -901,8 +901,8 @@ fn a_widgets_on_state_is_the_least_name_of_a_stream() {
 
 /// A push button's `/MK` and `/H`: its three captions, each a text and
 /// followed where it's a reference; `/TP` an integer, a real taken toward
-/// 0, one past `i32` its low 32 bits (as the family reads it), and none
-/// where it's no number; `/I` an
+/// 0, one past 32 bits 0, and 0 where it's no number, as PDFium's
+/// `GetInteger` has each; `/I` an
 /// icon only where it's a stream, followed; `/H /P`, `/T` and the string
 /// `(P)` pressed, `/I`, `/N`, `/O` and none not. A widget with no `/MK` has
 /// none of them.
@@ -918,9 +918,9 @@ fn a_push_button_s_captions_icon_and_highlight_are_read() {
         (Object::from(2.9), Some(2)),
         (Object::from(-0.5), Some(0)),
         (Object::from(1i64 << 40), Some(0)),
-        (literal("1"), None),
-        (Object::from((1i64 << 32) + 1), Some(1)),
-        (Object::from(4_294_967_297.0), Some(1)),
+        (literal("1"), Some(0)),
+        (Object::from((1i64 << 32) + 1), Some(0)),
+        (Object::from(4_294_967_297.0), Some(i32::MAX)),
     ];
     let mut ids = Vec::new();
     for (i, (tp, _)) in tps.iter().enumerate() {
@@ -1467,7 +1467,7 @@ fn a_cross_reference_stream_many_sections_share_is_read_once() {
     let took = start.elapsed();
     assert_eq!(form.fields.len(), 2);
     assert_eq!(src.xref().sections, 1003);
-    assert!(src.xref().sections <= src.limits().reader.max_sections);
+    assert!(src.xref().sections <= crate::pdf::SECTIONS);
     assert!(took.as_secs_f32() < 1.0, "{took:?}");
 }
 

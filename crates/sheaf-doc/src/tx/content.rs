@@ -19,6 +19,7 @@ use crate::model::{
     DocState, Filter, Frozen, GenSpec, Generator, Layer, MarkedSel, PageDef, PageId, PrivateSel,
     Scope, Static, StreamSel, WatermarkContent, WatermarkGen,
 };
+use crate::pdf::content::CodedEnds;
 use crate::prim::{Key, Val};
 use crate::private;
 use crate::store::Src;
@@ -159,7 +160,13 @@ fn cut_together(src: &Src, index: u32, spans: &[SpanAcross]) -> Result<(), Conte
     let content = PageContent::read(src.pdf(), &facts.contents, lim).map_err(read)?;
     let res = content::res_cx(src.pdf(), facts.resources.as_deref(), lim)
         .map_err(|e| read(ContentFault::Resources(e)))?;
-    match content::splice(content.concat(), &res, &lim.content.family(), spans) {
+    match content::splice(
+        content.concat(),
+        &res,
+        CodedEnds::default(),
+        spans,
+        &mut lim.content.bounds().budget(),
+    ) {
         Ok(_) => Ok(()),
         Err(error) => Err(ContentError::Unsafe { page: index, error }),
     }
@@ -422,7 +429,13 @@ fn cut_alone<T, U>(src: &Src, index: u32, ranges: &[(T, &Pagination, U)]) -> Vec
         .collect();
     let groups: Vec<Vec<SpanAcross>> = cuts.iter().flatten().cloned().collect();
     // Content the splice can't read has nothing taken out of it.
-    let Ok(spliced) = content::splice_each(concat, &res, &lim.content.family(), &groups) else {
+    let Ok(spliced) = content::splice_each(
+        concat,
+        &res,
+        CodedEnds::default(),
+        &groups,
+        &mut lim.content.bounds().budget(),
+    ) else {
         return none();
     };
     let mut taken = spliced.taken.into_iter();

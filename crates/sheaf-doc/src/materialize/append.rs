@@ -58,7 +58,9 @@ use std::io;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use crate::pdf::{ByteSource, LazyPdf, Object, ObjectId, Stream, Value, XrefFacts, XrefKind};
+use crate::pdf::{
+    ByteSource, LazyPdf, Object, ObjectId, Stream, Value, XrefFacts, XrefKind, entries_read,
+};
 use anyhow::{Context as _, Result, bail};
 use in_progress::Progress;
 
@@ -92,8 +94,9 @@ pub struct NotInFile {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refused {
     /// The file's cross-reference sections were rebuilt to read it, its
-    /// page tree can't be spliced, or too few object numbers are left past
-    /// the primary numbers the section names.
+    /// page tree can't be spliced, too few object numbers are left past the
+    /// primary numbers the section names, or it would list more objects than
+    /// a file its size is read for ([`entries_read`]).
     #[error("the saved file can't take an update: {0}")]
     Unsound(String),
     #[error(transparent)]
@@ -385,6 +388,14 @@ pub fn append(
     };
     let update = append::section(&at, &objects, numbers.xref, record.crypt.as_deref())?;
     let bytes: &[u8] = update.as_ref().map_or(&[], |u| &u.bytes);
+    // Past as many numbers as a file this long is read for, with those the
+    // section lists, it wouldn't open again.
+    let xref = (at.kind == XrefKind::Stream).then_some(numbers.xref);
+    let lists = objects.keys().map(|id| id.number).chain(xref).collect();
+    if !bytes.is_empty() && old.listed_with(&lists) > entries_read(len - at.header + bytes.len()) {
+        let why = "it would list more objects than a file its size is read for";
+        return Err(Refused::Unsound(why.into()).into());
+    }
 
     // The form as the file has it has nothing new to find, unless a page
     // is written at another number than the file has it at, which its

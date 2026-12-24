@@ -5,16 +5,16 @@
 //! whole page of more than 2^26 pixels. Those sizes are far past what the
 //! view asks, but an export at a high resolution or a zoomed-in tile asks
 //! them, and PDFium draws them: whatever stands in front of it must too.
-//! Past them, what the PDF family's adapter holds sheaf to (M18 slice 25):
-//! a tile that overhangs its page is white past the edge, with widgets
-//! and without, and a side past 65,535 pixels is refused by the family's
-//! limit, where PDFium drew it before: a tile that wide, and a whole page
-//! under a point wide at the width of the view's preview.
+//! The PDF family's adapter draws 33,177,600 pixels in a call, so sheaf
+//! draws a larger picture in parts, and those are held byte for byte too,
+//! where they join among the rest; nothing is refused for a long side
+//! alone (a tile 70,000 wide, a page under a point wide at the width of
+//! the view's preview), and past the 2 GiB PDFium makes a bitmap of, it's
+//! refused before anything's drawn. A tile that overhangs its page is
+//! white past the edge, with widgets and without (M18 slice 25).
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
-use sheaf_doc::pdf::render::BackendError;
-use sheaf_doc::pdf::render::raster::{Error as RasterError, LimitKind};
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
@@ -279,9 +279,7 @@ fn a_tile_past_the_pages_edge_is_white_there_with_widgets_and_without() {
 }
 
 #[test]
-fn a_tile_70000_pixels_wide_is_refused_by_the_familys_limit() {
-    // A side past 65,535: pdf-raster holds every engine's bitmap to that,
-    // whatever the limits it's given.
+fn a_tile_70000_pixels_wide_draws() {
     let job = Job::Tile {
         page_width: 70_000,
         page_height: 70_000,
@@ -291,31 +289,14 @@ fn a_tile_70000_pixels_wide_is_refused_by_the_familys_limit() {
         h: 4,
         rotation: Rotation::R0,
     };
-    let engine = PdfiumEngine::open_bytes(halves().into(), None).unwrap();
-    for draw in EVERY_DRAW {
-        let Err(e) = engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw) else {
-            panic!("{job:?} with {draw:?} drew");
-        };
-        assert!(past_a_side(&e), "{job:?} with {draw:?}: {e:#}");
-    }
-}
-
-/// Whether `e` is the family's refusal of a bitmap's sides.
-fn past_a_side(e: &anyhow::Error) -> bool {
-    matches!(
-        e.downcast_ref::<BackendError>(),
-        Some(BackendError::Raster(RasterError::Limit(
-            LimitKind::Dimensions
-        )))
-    )
+    draws_of_halves(job, (70_000, 4), &red_then_blue(35_000));
 }
 
 #[test]
-fn a_page_under_a_point_wide_is_refused_whole_where_its_height_passes_the_limit() {
+fn a_page_under_a_point_wide_draws_whole_however_high_it_comes_out() {
     // A page 0.4 by 612 points. A whole page is sized by its width, and
     // a width under a point scales as a point, so it comes out `width`
-    // times 612 high: no page past PDF's 14,400 points is needed to ask
-    // for a side past 65,535, only a narrow one.
+    // times 612 high.
     let narrow = page_of(0.4.into(), 612.into(), b"1 0 0 rg 0 0 1 612 re f");
     let engine = PdfiumEngine::open_bytes(narrow.into(), None).unwrap();
     let size = engine.page_size(PageIndex(0)).unwrap();
@@ -325,25 +306,84 @@ fn a_page_under_a_point_wide_is_refused_whole_where_its_height_passes_the_limit(
     );
     let whole = |width, rotation| Job::Page { width, rotation };
     for draw in EVERY_DRAW {
-        let render = |job| engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw);
-        // 100 wide is 61,200 high, inside the limit: drawn.
-        let page = render(whole(100, Rotation::R0))
-            .unwrap_or_else(|e| panic!("100 wide with {draw:?}: {e:#}"));
-        assert_eq!((page.width, page.height), (100, 61_200), "{draw:?}");
-        // The view's preview is 320 wide, so 195,840 high: refused by the
-        // family's limit, where PDFium drew it before.
-        let Err(e) = render(whole(320, Rotation::R0)) else {
-            panic!("320 wide with {draw:?} drew");
+        let render = |job| {
+            (engine.render_with(PageIndex(0), job, PixelFormat::Bgra, draw))
+                .unwrap_or_else(|e| panic!("{job:?} with {draw:?}: {e:#}"))
         };
-        assert!(past_a_side(&e), "320 wide with {draw:?}: {e:#}");
+        // The view's preview is 320 wide, so 195,840 high: 62,668,800
+        // pixels, drawn in two parts, red to the last row of each.
+        for (width, height) in [(100, 61_200), (320, 195_840)] {
+            let page = render(whole(width, Rotation::R0));
+            let red = [0, 0, 255, 255].repeat(width as usize);
+            assert_rows(&page, (width, height), &red, &format!("{width}, {draw:?}"));
+        }
         // Turned a quarter the page is 612 wide, and 320 of it one high.
-        let page = render(whole(320, Rotation::R90))
-            .unwrap_or_else(|e| panic!("turned with {draw:?}: {e:#}"));
+        let page = render(whole(320, Rotation::R90));
         assert_eq!((page.width, page.height), (320, 1), "turned, {draw:?}");
     }
     // A stamp's picture is sized the same way.
-    let Err(e) = engine.render_transparent(PageIndex(0), 320) else {
-        panic!("a stamp's picture 320 wide drew");
-    };
-    assert!(past_a_side(&e), "{e:#}");
+    let stamp = engine.render_transparent(PageIndex(0), 320).unwrap();
+    let red = [255, 0, 0, 255].repeat(320);
+    assert_rows(&stamp, (320, 195_840), &red, "a stamp's picture");
+}
+
+/// A picture drawn in parts is the picture its tiles make, each drawn
+/// alone: slanted lines, a clip and a curve across where the parts join,
+/// over a page 6,000 pixels square, two parts. A slanted edge's pixels are
+/// a few steps of 255 off (3 at most), as PDFium rounds where a tile
+/// starts; a part a pixel out of place would be 255 off.
+#[test]
+fn a_picture_drawn_in_parts_is_its_tiles() {
+    let content = b"q 1 0 0 rg 3 w 0 0 m 100 93 l S 0 100 m 97 0 l S \
+        10 40 m 30 120 70 -20 90 60 c S Q \
+        q 20 10 50 70 re W n 0 0.5 0 rg 5 3 88 55 re f Q";
+    let engine = PdfiumEngine::open_bytes(page_drawing(content).into(), None).unwrap();
+    const SIDE: u32 = 6_000;
+    for rotation in [Rotation::R0, Rotation::R90] {
+        let job = Job::Page {
+            width: SIDE,
+            rotation,
+        };
+        let whole = engine.render(PageIndex(0), job, PixelFormat::Bgra).unwrap();
+        assert_eq!((whole.width, whole.height), (SIDE, SIDE));
+        let stride = SIDE as usize * 4;
+        for y in (0..SIDE).step_by(1_000) {
+            let job = Job::Tile {
+                page_width: SIDE,
+                page_height: SIDE,
+                x: 0,
+                y,
+                w: SIDE,
+                h: 1_000,
+                rotation,
+            };
+            let tile = engine.render(PageIndex(0), job, PixelFormat::Bgra).unwrap();
+            let rows = &whole.data[y as usize * stride..][..1_000 * stride];
+            let off = (tile.data.iter().zip(rows)).map(|(a, b)| a.abs_diff(*b));
+            let most = off.max().unwrap();
+            assert!(most <= 3, "{rotation:?}, the rows from {y}: {most} off");
+        }
+    }
+}
+
+/// Past what PDFium makes a bitmap of, a picture is refused, however it's
+/// shaped, before a byte of it is held.
+#[test]
+fn a_picture_past_2_gib_is_refused() {
+    let engine = PdfiumEngine::open_bytes(halves().into(), None).unwrap();
+    for (w, h) in [(23_171, 23_171), (u32::MAX, 1), (u32::MAX, u32::MAX)] {
+        let job = Job::Tile {
+            page_width: w,
+            page_height: h,
+            x: 0,
+            y: 0,
+            w,
+            h,
+            rotation: Rotation::R0,
+        };
+        let Err(e) = engine.render(PageIndex(0), job, PixelFormat::Bgra) else {
+            panic!("{w} by {h} drew");
+        };
+        assert!(e.to_string().contains("larger picture"), "{e:#}");
+    }
 }

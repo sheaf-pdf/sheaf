@@ -1,6 +1,7 @@
 //! Content interpreted and written again through `pdf-gfx` (M18 slice
 //! 23): a page's content walked an operator at a time
-//! ([`interpret_with`]) under its caps ([`Limits`]), what each step does
+//! ([`interpret_with`]), spending a budget and stopping at its caps
+//! ([`Cap`]), what each step does
 //! ([`Event`], [`Kind`]) in the state it's done in ([`State`]), what it
 //! came to ([`Summary`]) or why it stopped ([`Error`]), what it read past
 //! ([`Fault`], told to a [`Sink`](super::fault::Sink)); and the content
@@ -20,10 +21,19 @@
 //! [`Streams`]: super::Streams
 
 pub use pdf_gfx::{
-    Canvas, Cap, EncodedPage, Error, Event, Fault, Forms, Glyph, ImageOf, Kind, Limits, Mark,
-    MarkProps, Matrix, Opts, Point, Rect, Refused, Seg, State, Summary, Unwritable, Wants,
-    encode_with, interpret_with,
+    Canvas, Cap, EncodedPage, Error, Event, Fault, Forms, Glyph, ImageOf, Kind, Mark, MarkProps,
+    Matrix, Opts, Point, Rect, Refused, Seg, State, Summary, Unwritable, Wants, encode_with,
+    interpret_with,
 };
+
+/// How deep Form XObjects are drawn within each other: PDFium's
+/// `kMaxFormLevel`. A use deeper than this is skipped and reported, as
+/// PDFium skips it, and the rest of the page is drawn.
+pub use pdf_content_streams::FORM_DEPTH;
+
+/// The family's caps on the states `q` saves in one content stream and on
+/// the marked ranges open at once, a form's with its page's.
+pub use pdf_gfx::{MARKED, STATES};
 
 /// Text in a font and a fallback for what it can't draw (M10 slice 7): the
 /// two as a set of fonts, each face drawn under its resource

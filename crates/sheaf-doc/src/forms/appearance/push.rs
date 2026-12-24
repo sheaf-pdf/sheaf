@@ -24,7 +24,7 @@
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
-use super::{DaFont, Frame, Made, Slot, effective_da, frame, limits, read_widget};
+use super::{DaFont, Frame, Made, Slot, effective_da, frame, making, read_widget};
 use crate::content::{Fallback, Glyphs};
 use crate::forms::field::Mk;
 use crate::model::{DocState, FieldNode, Widget};
@@ -121,7 +121,7 @@ fn captions(mk: &Mk) -> [Option<&str>; 3] {
 /// `look`'s appearances in `font`, and the fallback font
 /// ([`Fallback::SANS`]) for what that can't draw: its `/DA` parsed (none,
 /// or one that doesn't parse, is the empty one), at 12 points where it has
-/// no `/DA` at all, then pdf-forms' maker under [`limits`]
+/// no `/DA` at all, then pdf-forms' maker within [`making`]
 /// ([`push_button`]), each grapheme cluster in the first of the two that
 /// draws the whole of it. The fallback records each glyph it's drawn in
 /// ([`Fallback::recording`]): what's made is the normal form
@@ -131,8 +131,7 @@ fn captions(mk: &Mk) -> [Option<&str>; 3] {
 /// glyphs, some recorded before the refusal, go with it. A cluster neither
 /// draws is [`Unmade::Unencodable`].
 pub(super) fn make(look: &PushLook, font: DaFont) -> Result<Made, Unmade> {
-    let limits = limits();
-    let mut da = look.frame.da(&limits);
+    let mut da = look.frame.da();
     if !look.has_da {
         da.font_size = Some(NO_DA_SIZE);
     }
@@ -150,7 +149,14 @@ pub(super) fn make(look: &PushLook, font: DaFont) -> Result<Made, Unmade> {
         rollover,
         down,
         ..
-    } = push_button(&button, &widget, &da, font.res, &fonts, &limits)?;
+    } = push_button(
+        &button,
+        &widget,
+        &da,
+        font.res,
+        &fonts,
+        &mut making().budget(),
+    )?;
     let forms = [
         (Slot::Normal, Some(normal)),
         (Slot::Rollover, rollover),

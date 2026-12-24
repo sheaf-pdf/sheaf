@@ -7,11 +7,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::pdf::semantics::pages::PAGES;
 use crate::pdf::{Object, ObjectId, Value, deflate};
 use sheaf_edit::{PageSize, Rotation};
 
 use super::lazy_tests::{QUICK, catalog, plaintext, stream, with_table};
-use super::{Conformance, Limits, OpenError, PageTreeError, PageTreeLimits, PdfA, PdfUa};
+use super::{Conformance, Limits, OpenError, PageTreeError, PdfA, PdfUa};
 use crate::geom::Rect;
 use crate::serialize::fixture::{
     USER, attachment_only, encrypt_dict_for, encrypted, rc4_aes_128_and_aes_256,
@@ -146,48 +147,30 @@ fn a_10000_deep_page_tree_is_a_typed_error() {
     assert!(started.elapsed() < QUICK, "{:?}", started.elapsed());
 }
 
-/// What pdf-semantics is given is what sheaf reads with: its defaults
-/// under sheaf's caps on the page tree and on what a stream decodes to.
-#[test]
-fn the_familys_limits_are_sheafs() {
-    use crate::pdf::semantics as family;
-    // The page tree's defaults are the same caps already.
-    let mut want = family::Limits::DEFAULT;
-    want.xmp_bytes = Limits::DEFAULT.reader.max_decompressed;
-    assert_eq!(Limits::DEFAULT.semantics(), want);
-    let limits = Limits {
-        reader: crate::pdf::ReadLimits {
-            max_decompressed: 3002,
-            ..Limits::DEFAULT.reader
-        },
-        page_tree: PageTreeLimits { depth: 5, pages: 7 },
-        ..Limits::DEFAULT
-    };
-    want.page_depth = 5;
-    want.pages = 7;
-    want.xmp_bytes = 3002;
-    assert_eq!(limits.semantics(), want);
-}
-
 #[test]
 fn too_many_pages_or_none_are_typed_errors() {
-    let limits = Limits {
-        page_tree: PageTreeLimits {
-            pages: 2,
-            ..Limits::DEFAULT.page_tree
-        },
-        ..Limits::DEFAULT
+    // A page listed 1,024 times by a node, itself listed `nodes` times:
+    // at 1,024 there are two pages more than the cap, PDFium's.
+    let listed = |nodes: usize| {
+        [
+            catalog(),
+            object(
+                2,
+                &format!("<< /Type /Pages /Kids [{}] >>", "3 0 R ".repeat(nodes)),
+            ),
+            object(
+                3,
+                &format!("<< /Type /Pages /Kids [{}] >>", "4 0 R ".repeat(1024)),
+            ),
+            object(4, "<< /Type /Page /Parent 3 0 R >>"),
+        ]
     };
-    let three = [
-        catalog(),
-        object(2, "<< /Type /Pages /Kids [3 0 R 3 0 R 3 0 R] /Count 3 >>"),
-        object(3, "<< /Type /Page /Parent 2 0 R >>"),
-    ];
+    assert_eq!(PAGES, 1024 * 1024 - 2);
     assert_eq!(
-        open_with(&three, limits).unwrap_err().to_string(),
+        open(&listed(1024)).unwrap_err().to_string(),
         "the page tree lists too many pages"
     );
-    assert_eq!(open(&three).unwrap().page_count(), 3);
+    assert_eq!(open(&listed(1023)).unwrap().page_count(), 1023 * 1024);
     // A node listing the next twice, 20 deep: a million visits the walk
     // stops at its cap.
     let mut objects = vec![catalog()];
@@ -199,10 +182,7 @@ fn too_many_pages_or_none_are_typed_errors() {
     }
     objects.push(object(22, "<< /Type /Pages /Kids [] >>"));
     let started = Instant::now();
-    assert_eq!(
-        tree_error(open_with(&objects, limits)),
-        PageTreeError::TooManyPages
-    );
+    assert_eq!(tree_error(open(&objects)), PageTreeError::TooManyPages);
     assert!(started.elapsed() < QUICK);
 
     let empty = [catalog(), object(2, "<< /Type /Pages /Kids [] /Count 0 >>")];
@@ -1022,7 +1002,7 @@ fn a_field_font_s_read_is_kept_unless_the_source_s_io_failed() {
     use crate::pdf::{Unreadable, Why};
     let font = crate::pdf::forms::FieldFont::standard(crate::pdf::fonts::Std14::Helvetica);
     assert!(super::keeps(&Ok(Arc::new(font))));
-    assert!(super::keeps(&Err(Error::Limit(Cap::FontBudget))));
+    assert!(super::keeps(&Err(Error::Limit(Cap::CombCells))));
     let id = ObjectId::new(7, 0);
     for why in [
         Why::Damaged,

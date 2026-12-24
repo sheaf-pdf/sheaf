@@ -412,7 +412,7 @@ fn content_pdfium_reads_past_is_read_as_pdfium_reads_it() {
 }
 
 /// Dictionaries nested past the 64 levels PDFium builds fail a bag,
-/// whatever content's depth cap says (512): pdf-content-streams reads to
+/// whatever marked content's nests to (512): pdf-content-streams reads to
 /// PDFium's depth and fails past it, where PDFium reads on and shows the
 /// text, as sheaf's own interpreter did to 512. A bag that fails is
 /// content the removal check counts unreadable, so it fails closed.
@@ -426,7 +426,6 @@ fn dictionaries_nested_past_pdfium_s_depth_fail_a_bag() {
         );
         shown(content.as_bytes())
     };
-    const { assert!(Limits::DEFAULT.content.depth > 65) };
     assert_eq!(nested(64).unwrap(), words("a"));
     let e = nested(65).unwrap_err();
     assert!(

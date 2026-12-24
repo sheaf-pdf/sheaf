@@ -148,9 +148,10 @@ fn balance(pdf: &Pdf, page: ObjectId) -> Balance {
         .map(|id| stream(pdf, id).1)
         .collect();
     let streams: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
-    let lim = Limits::DEFAULT;
-    let lim = lim.content.family();
-    crate::content::balance(&Concat::new(&streams), &ResCx::default(), &lim).unwrap()
+    let mut budget = Limits::DEFAULT.content.bounds().budget();
+    let ends = crate::pdf::content::CodedEnds::default();
+    let content = Concat::new(&streams);
+    crate::content::balance(&content, &ResCx::default(), ends, &mut budget).unwrap()
 }
 
 /// A watermark on every page of a file whose pages are alike is one block

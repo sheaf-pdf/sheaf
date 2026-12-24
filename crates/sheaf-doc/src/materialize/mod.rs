@@ -134,7 +134,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::pdf::write::{Renumber, read_at_offset};
-use crate::pdf::{ByteSource as _, Handover, Object, ObjectId, Stream, XrefKind};
+use crate::pdf::{ByteSource as _, Handover, Object, ObjectId, Stream, XrefKind, entries_read};
 use anyhow::{Context as _, Result};
 use in_progress::Progress;
 
@@ -549,7 +549,7 @@ fn rewrite(
                 Ok((id, Body::Object(Cow::Borrowed(obj), key)))
             })
         };
-        let layout = |from| Layout {
+        let layout = |from, kind, pack: bool| Layout {
             trailer: &graph.pdf.trailer,
             kind,
             version,
@@ -566,7 +566,18 @@ fn rewrite(
         // The reading the objects as read are copied from, when there are
         // any.
         let from = (raw_copies.as_read_ids().next()).map(|_| src.pdf().read_from());
-        match full::write_bodies(bodies(true), &layout(from), p) {
+        match full::write_bodies(bodies(true), &layout(from, kind, pack), p) {
+            // Numbers kept, a small file's may run so far past its objects
+            // that its cross-reference stream, a row for each, has more
+            // rows than a file its size is read for. A table's rows are 20
+            // bytes each, so they're always read.
+            Ok((out, xref))
+                if xref.kind == XrefKind::Stream
+                    && xref.size as usize > entries_read(out.len()) =>
+            {
+                let table = layout(None, XrefKind::Table, false);
+                (full::write_bodies(bodies(false), &table, p)?, None)
+            }
             Ok(written) => (written, None),
             // A refused copy doesn't stop the export: it's written as it was
             // before copies under a renumbering, with none.
@@ -574,7 +585,7 @@ fn rewrite(
                 let why = format!("{e:#}");
                 log::warn!("a copy was refused, so the file is written with nothing copied: {why}");
                 (
-                    full::write_bodies(bodies(false), &layout(None), p)?,
+                    full::write_bodies(bodies(false), &layout(None, kind, pack), p)?,
                     Some(why),
                 )
             }

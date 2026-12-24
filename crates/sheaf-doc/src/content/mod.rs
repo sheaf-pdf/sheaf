@@ -28,7 +28,7 @@
 //!   [`without_keys`], a marked range's property list written again
 //!   without some keys. They're pdf-content-streams', which has the
 //!   rules, called with the [`ResCx`] content was read with and
-//!   [`ContentLimits::family`](crate::source::ContentLimits::family):
+//!   a budget of [`ContentLimits::bounds`](crate::source::ContentLimits::bounds):
 //!   the ranges are found by its tokens, and judged by them.
 //! - [`PageBlocks`]: its pagination artifacts and who drew them, and
 //!   sheaf's own blocks, sheaf's classification of the marked ranges

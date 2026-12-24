@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::pdf::{
-    Dictionary, LazyPdf, Object, ObjectId, Stream, StreamExt, Value as PdfValue, XrefKind,
+    Budget, Dictionary, LazyPdf, Object, ObjectId, Stream, StreamExt, Value as PdfValue, XrefKind,
     dictionary, literal,
 };
 use in_progress::NoProgress;
@@ -1050,7 +1050,7 @@ pub(super) fn read_back(bytes: &[u8], name: &str) -> (Option<Value>, Option<Thei
     let unkept = Unkept::default();
     let objects = Objects::new(pdf, &unkept);
     let catalog = pdf.catalog().expect("a catalog");
-    let theirs = family::read(objects, catalog, &family::Limits::DEFAULT)
+    let theirs = family::read(objects, catalog, &mut Budget::default())
         .expect("a form the family reads")
         .expect("a form");
     let (_, field) = (theirs.terminals())

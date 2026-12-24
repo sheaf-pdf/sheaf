@@ -2,7 +2,7 @@
 //! `Backend::ZlibRs` (M18 slices 11–12, D4).
 
 use pdf_filters::{Backend, Encoder, Filter, Level, Prediction, Predictor};
-use pdf_objects::{Resolve, Stream};
+use pdf_objects::{Resolve, Rules, Stream};
 use pdf_structure::write::Deflate;
 
 use super::{Error, Limit, ReadLimits, Result};
@@ -128,7 +128,7 @@ impl StreamExt for Stream {
         resolve: Option<&dyn Resolve<'o>>,
     ) -> Result<Vec<u8>> {
         let raw = self.raw_bytes();
-        let filters = pdf_structure::read::filters(&self.dict, resolve)
+        let filters = pdf_structure::read::filters(&self.dict, resolve, Rules::Iso)
             .map_err(|e| Error::InvalidStream(e.to_string()))?;
         if filters.is_empty() {
             if raw.len() > limit {

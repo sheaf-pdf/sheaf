@@ -48,7 +48,7 @@ use crate::serialize::crypt::Crypt;
 use crate::store::{Blob, BlobCollision, BlobId, BlobKind, MemoryKind, Origin, Src};
 
 pub use crate::pdf::semantics::xmp::{Conformance, PdfA, PdfUa};
-pub use limits::{ContentLimits, FormLimits, Limits, PageTreeLimits};
+pub use limits::{ContentLimits, FormLimits, Limits};
 pub use pages::{PageFacts, Parent};
 
 /// A PDF, parsed: its blob, read lazily, how it's encrypted, and its
@@ -192,7 +192,7 @@ impl Source {
                 ..
             }
         );
-        let pages: Arc<[PageFacts]> = match pages::table(&pdf, limits) {
+        let pages: Arc<[PageFacts]> = match pages::table(&pdf) {
             Err(OpenError::PageTree(PageTreeError::NoPages)) if pageless => Arc::new([]),
             pages => pages?.into(),
         };
