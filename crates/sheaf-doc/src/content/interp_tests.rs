@@ -29,7 +29,10 @@ use crate::pdf::{
 };
 
 use crate::content::fixture::{self, Fixture};
-use crate::content::{Concat, FillRule, Font, Fonts, Objects, Paint, ReadObjects, Unkept};
+use crate::content::{
+    Concat, ContentFault, FillRule, Font, Fonts, Objects, PageTextError, Paint, ReadObjects,
+    Unkept, contents, page_text,
+};
 use crate::pdf::content::Operators;
 use crate::source::{ContentLimits, Limits};
 
@@ -1271,6 +1274,48 @@ fn a_font_whose_program_fails_by_io_stops_the_page() {
         }
         let damaged = read(damaged, forms).expect("read without its program");
         assert!(damaged.glyphs > 0, "{forms:?}");
+    }
+}
+
+/// A page's text is read past a form the file has damaged, which draws
+/// nothing, where an interpretation that draws forms stops at it; but not
+/// past one the source's I/O fails to read, nor past a content stream
+/// that doesn't decode.
+#[test]
+fn text_is_read_past_a_damaged_form_alone() {
+    let mut f = fixture::marked();
+    let resources = f.resources().and_then(Object::as_dict);
+    let xobjects = resources.and_then(|r| r.get(b"XObject")?.as_dict());
+    let form = xobjects.and_then(|x| x.get(b"Fm")?.as_reference());
+    let form = form.expect("/Fm");
+    let contents = contents(f.page());
+    let read = |pdf: &Pdf, error| {
+        let source = Unreadable {
+            pdf,
+            id: form,
+            error,
+            lent: false,
+        };
+        let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
+        page_text(&source, &contents, f.resources(), &lim, &fonts)
+    };
+    let text = read(&f.pdf, damaged).expect("read past the form");
+    assert_eq!(text.text(), "a\nA\na\nb\na");
+    match read(&f.pdf, gone) {
+        Err(PageTextError::Gfx(GfxError::Unreadable(u))) => assert_eq!(u.id, form),
+        other => panic!("{other:?}"),
+    }
+    let broken = Stream::new(
+        dictionary! { "Filter" => Object::name("FlateDecode") },
+        b"no zlib".to_vec(),
+    );
+    f.pdf.objects.insert(contents[0], broken.into());
+    let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
+    match page_text(&f.pdf, &contents, f.resources(), &lim, &fonts) {
+        Err(PageTextError::Content(ContentFault::Stream { stream, .. })) => {
+            assert_eq!(stream, contents[0]);
+        }
+        other => panic!("{other:?}"),
     }
 }
 

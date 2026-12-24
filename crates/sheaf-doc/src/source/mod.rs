@@ -36,7 +36,9 @@ use crate::pdf::{LazyPdf, Object, ObjectId, XrefFacts};
 use in_progress::{NoProgress, Progress};
 use sheaf_edit::PageSize;
 
-use crate::content::{ContentError, DrawnForms, Marker, PageBlocks};
+use crate::content::{
+    ContentError, DrawnForms, Fonts, Marker, PageBlocks, PageTextError, page_text,
+};
 use crate::forms::FileForm;
 use crate::forms::sigs::Signatures;
 use crate::generate::Saved;
@@ -44,6 +46,7 @@ use crate::geom::Geom;
 use crate::materialize::emit::catalog::GENERATORS;
 use crate::open::{FileAnnots, FlatOutlineItem};
 use crate::pdf::forms::FieldFont;
+use crate::pdf::gfx::TextPage;
 use crate::serialize::crypt::Crypt;
 use crate::store::{Blob, BlobCollision, BlobId, BlobKind, MemoryKind, Origin, Src};
 
@@ -356,6 +359,18 @@ impl Source {
         )
         .map_err(|fault| ContentError::Read { page: index, fault })?;
         Ok(slot.get_or_init(|| Arc::new(blocks)).clone())
+    }
+
+    /// Page `index`'s text, laid out ([`page_text()`]): what the
+    /// file's own page draws, nothing of sheaf's on it. `fonts` is this
+    /// source's, kept by who reads its pages, so a font they share is read
+    /// once. Read each time it's asked for, its streams without keeping
+    /// them. Past the last page, a page's with nothing on it.
+    pub fn text_page(&self, index: u32, fonts: &Fonts) -> Result<TextPage, PageTextError> {
+        let (contents, resources) = self.page(index).map_or((&[][..], None), |page| {
+            (&page.contents[..], page.resources.as_deref())
+        });
+        page_text(&self.pdf, contents, resources, &self.limits, fonts)
     }
 
     /// Whether page `index`'s blocks have been read.

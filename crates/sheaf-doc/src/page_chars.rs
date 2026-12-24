@@ -1,6 +1,7 @@
 //! A page's text as characters in reading order, each with its box: what
 //! text selection, Find and Patterns work on, and what text editing will.
-//! Built from the engine's characters. A document's text, each page's read
+//! Built from an engine's characters, or from a page's text as the PDF
+//! family lays it out (M18 slice 27). A document's text, each page's read
 //! from what it draws, recognized text not yet saved included, is a
 //! [`TextService`] (M10.5 §10.5).
 //!
@@ -21,6 +22,7 @@ use sheaf_edit::Rotation;
 use crate::annot::{Box2, Pt, caret_box};
 use crate::geom::Affine;
 use crate::model::{PageId, Snapshot};
+use crate::pdf::gfx::{Quad, TextPage};
 use crate::realize::ViewInputs;
 use crate::text_layer::overlaps_line;
 
@@ -177,6 +179,29 @@ impl PageChars {
             }
         }
         PageChars { glyphs, upright }
+    }
+
+    /// From a page's text as the PDF family lays it out
+    /// ([`content::page_text`](crate::content::page_text())), in its order:
+    /// each character by its loose box, the quad it's drawn in bounded in
+    /// PageSpace, and the angle of that quad's bottom edge; the spaces and
+    /// line breaks the layout adds by neither. Its lines are found as
+    /// [`from_engine`](PageChars::from_engine) finds an engine's, the
+    /// layout's own breaks a hint.
+    pub fn from_text_page(page: &TextPage) -> PageChars {
+        PageChars::from_engine(page.chars().iter().map(|c| {
+            if c.generated {
+                return (c.ch, None, 0.0);
+            }
+            let b = c.quad.bounds();
+            let rect = Box2 {
+                x: b.x0,
+                y: b.y0,
+                w: b.x1 - b.x0,
+                h: b.y1 - b.y0,
+            };
+            (c.ch, Some(rect), angle(&c.quad))
+        }))
     }
 
     pub fn len(&self) -> usize {
@@ -437,6 +462,15 @@ impl PageChars {
 /// A match: its boundaries, and a pattern's groups.
 type Span = (usize, usize, Vec<Option<String>>);
 
+/// The angle text in `quad`, a character's box as it's drawn, runs at, in
+/// degrees counter-clockwise from PageSpace's x: its bottom edge's, from
+/// the corner its line starts at.
+fn angle(quad: &Quad) -> f32 {
+    let [from, to, ..] = quad.0;
+    let angle = (to.y - from.y).atan2(to.x - from.x);
+    angle.to_degrees().rem_euclid(360.0)
+}
+
 /// The quarter turn most of `angles` (degrees counter-clockwise) are
 /// nearest, as a `/Rotate` that shows them upright: R0 for none, and the
 /// lesser turn on a tie.
@@ -464,7 +498,9 @@ fn merge_lines<'a>(glyphs: impl Iterator<Item = &'a Glyph>) -> Vec<Box2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content;
     use crate::geom::Geom;
+    use crate::source::Limits;
 
     /// A character as the engine gives it.
     type Drawn = (char, Option<Box2>, f32);
@@ -838,5 +874,90 @@ mod tests {
         chars.extend([g(' ', 40.0, 0.0), ('c', None, 0.0), g('d', 50.0, 0.0)]);
         assert_eq!(PageChars::from_engine(chars).text_len(), 3);
         assert_eq!(PageChars::from_engine([]).text_len(), 0);
+    }
+
+    /// What `content`, a page's, draws in the fuzz page's fonts, read as
+    /// the PDF family lays its text out.
+    fn drawn(content: &[u8]) -> PageChars {
+        let page = content::fixture::fuzz_page();
+        let content = content::Concat::new(&[content]);
+        let (lim, fonts) = (Limits::DEFAULT, content::Fonts::default());
+        let text = content::laid_out(&page.pdf, &content, page.resources(), &lim, &fonts);
+        PageChars::from_text_page(&text.unwrap())
+    }
+
+    /// A page's text, a form's in it and what an `/ActualText` says
+    /// included, reads in lines, each character by the box it's drawn in:
+    /// the page of `content::fixture::marked`, as its table places it.
+    #[test]
+    fn a_text_page_reads_in_order_with_its_boxes() {
+        let mut page = content::fixture::marked();
+        let src = crate::forms::fixture::source(page.bytes());
+        let fonts = content::Fonts::default();
+        let text = src.text_page(0, &fonts).unwrap();
+        let c = PageChars::from_text_page(&text);
+        assert_eq!(c.text(0, c.len()), "a\nA\na\ninside\nb\na");
+        assert_eq!(c.upright, Rotation::R0);
+        let first = |line| c.glyphs.iter().find(|g| g.line == line).unwrap().rect;
+        let at = |x, y, w| {
+            let h = 10.0;
+            Some(Box2 { x, y, w, h })
+        };
+        assert_eq!(first(0), at(100.0, 698.0, 10.0));
+        assert_eq!(first(1), at(100.0, 678.0, 5.0), "A, drawn as b");
+        assert_eq!(first(4), at(100.0, 638.0, 5.0));
+        // Read again in the same fonts, the same; and past the last page,
+        // nothing.
+        assert_eq!(src.text_page(0, &fonts).unwrap(), text);
+        assert!(src.text_page(1, &fonts).unwrap().is_empty());
+    }
+
+    /// A space the layout adds has no box, and doesn't count as drawn;
+    /// one the page draws has its own.
+    #[test]
+    fn a_space_the_layout_adds_has_no_box() {
+        let c = drawn(
+            b"BT /T3 10 Tf 100 700 Td [(a) -500 (a)] TJ ET \
+              BT /T3 10 Tf 100 680 Td (a a) Tj ET",
+        );
+        assert_eq!(c.text(0, c.len()), "a a\na a");
+        let spaces: Vec<_> = (c.glyphs.iter())
+            .filter(|g| g.ch == ' ')
+            .map(|g| g.rect.map(|r| (r.x, r.right())))
+            .collect();
+        assert_eq!(spaces, [None, Some((110.0, 112.5))]);
+    }
+
+    /// Text drawn at each quarter turn, or a little off one, reads upright
+    /// in that turn, along its lines.
+    #[test]
+    fn a_text_page_s_turned_text_reads_upright() {
+        for (tm, upright) in [
+            ("1 0 0 1", Rotation::R0),
+            ("0 1 -1 0", Rotation::R90),
+            ("-1 0 0 -1", Rotation::R180),
+            ("0 -1 1 0", Rotation::R270),
+            ("0.9998 -0.0175 0.0175 0.9998", Rotation::R0),
+        ] {
+            let c = drawn(format!("BT /T3 10 Tf {tm} 300 400 Tm (aba) Tj ET").as_bytes());
+            assert_eq!((c.text(0, 3).as_str(), c.len()), ("aba", 3), "{tm}");
+            assert_eq!(c.upright, upright, "{tm}");
+            assert_eq!(c.rects(0, 3).len(), 1, "{tm}");
+        }
+    }
+
+    #[test]
+    fn an_angle_is_the_bottom_edge_s() {
+        let quad = |to: (f32, f32)| {
+            let point = |x, y| crate::pdf::gfx::Point { x, y };
+            let (from, to) = (point(5.0, 5.0), point(5.0 + to.0, 5.0 + to.1));
+            Quad([from, to, to, from])
+        };
+        assert_eq!(angle(&quad((2.0, 0.0))), 0.0);
+        assert_eq!(angle(&quad((0.0, 2.0))), 90.0);
+        assert_eq!(angle(&quad((-2.0, 0.0))), 180.0);
+        assert_eq!(angle(&quad((0.0, -2.0))), 270.0);
+        assert_eq!(angle(&quad((2.0, 2.0))), 45.0);
+        assert_eq!(angle(&quad((0.0, 0.0))), 0.0, "no width");
     }
 }
