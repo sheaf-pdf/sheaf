@@ -1,0 +1,56 @@
+# How the PDF family's text of every page the tier reads and PDFium's
+# differ, counted, a column a set: what `just tier-text` holds, each count
+# exactly (tests/text_corpus.rs says what each is of). A count that moves
+# is read first, then written: SHEAF_TEXT_WRITE_HELD=1 over every file
+# writes the lines again, after these.
+count	forms	pool sample	scans	PDF/UA
+files	4392	400	709	540
+file:pdfium	0	0	0	0
+file:family	1	0	0	0
+file:neither	3	0	0	0
+file:pages	0	0	0	0
+pages	24256	22792	5697	1264
+class:same	3595	3786	832	388
+class:empty	509	1262	2847	22
+class:line-ends	1862	1801	21	72
+class:breaks	3868	3515	335	56
+class:spaces	12295	9234	1213	642
+class:order	1126	1240	312	26
+class:chars	996	1954	137	58
+class:unread	0	0	0	0
+class:pdfium-unread	5	0	0	0
+unread:unopened	0	0	0	0
+unread:no-page	0	0	0	0
+unread:stream	0	0	0	0
+unread:too-large	0	0	0	0
+unread:syntax	0	0	0	0
+unread:resources	0	0	0	0
+unread:content	0	0	0	0
+unread:form-stream	0	0	0	0
+unread:limit	0	0	0	0
+unread:budget	0	0	0	0
+unread:not-finite	0	0	0	0
+unread:unreadable	0	0	0	0
+unread:other	0	0	0	0
+view:same	6278	6416	4112	490
+view:words	6609	6810	336	202
+view:other	11364	9566	1249	572
+view:upright	0	7	0	0
+text:pdfium	2	0	0	0
+text:family	5	0	0	0
+ink	47756772	34645823	4195879	1476900
+space:pdfium-drawn	232365	296324	925	13758
+space:pdfium-generated	177432	102471	7573	4887
+space:family	9925	2156	1673	55
+break:pdfium	13771	3491	33	11
+break:family	12197	7728	650	398
+hyphen:both	35545	25109	5309	1841
+hyphen:pdfium	3439	1808	756	21
+hyphen:family	124	253	140	29
+ink:pdfium	46163	50312	1527	423
+ink:family	15148	64835	2001	219
+fffd:pdfium	0	0	0	0
+fffd:family	1954	3731	0	0
+box:along	1518754	425282	159250	32581
+box:height	3142328	2047890	3529229	147672
+angle	137777	38506	304	2905

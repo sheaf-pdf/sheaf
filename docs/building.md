@@ -106,6 +106,18 @@ lists them):
   a move of PDFium's build, of pdfium-render or of the PDF layer's pin,
   or a change to how sheaf-render asks for a draw, and `diff` the two
   files.
+- `just tier-text` reads the text of every page the content interpreter's
+  tiers read from the PDF family and from PDFium, and classes each page by
+  how the two differ: every class's count, and those of the spaces, line
+  breaks, characters, boxes and turns only one of them has, is held
+  exactly, by set, in `crates/sheaf-render/tests/text_corpus_held.tsv`
+  (`SHEAF_TEXT_WRITE_HELD=1` writes it from a whole run). It's in
+  `just premerge`. `SHEAF_TEXT_DUMP=<an absolute path>` also writes a line
+  a page, and `SHEAF_TEXT_ONLY=<corpus paths, comma-separated>` narrows it
+  (where each page first differs printed, nothing held).
+- `just text-compare <a> <b>` lists the pages whose text got worse from
+  one of those files to another, a line each: run `tier-text` with
+  `SHEAF_TEXT_DUMP` before and after a change to what lays text out.
 - `just tier-pages` sets the page table beside PDFium over the scans,
   signatures and conformance suites and the pool sample: each file PDFium
   opens opens as a source, with PDFium's count of pages, each at

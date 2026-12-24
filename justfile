@@ -326,13 +326,13 @@ precommit: (_steps "precommit" "markers plan-check fmt-check locks corpus intero
 # Before a PR merges: the ignored corpus tiers, in full (append_corpus's,
 # the export tier, realize_corpus's pixels and predicate, PDFium's resave
 # of a watermark, content's tokens and the content interpreter against
-# PDFium, codes over scans/, Arlington over what sheaf writes, and the
-# size of an unsigned Save As beside qpdf's, and every text field's
-# appearance beside PDFium's). Two hours or more, the interpreter's tiers
-# about one of them.
+# PDFium, every page's text beside PDFium's, codes over scans/, Arlington
+# over what sheaf writes, and the size of an unsigned Save As beside
+# qpdf's, and every text field's appearance beside PDFium's). Two hours or
+# more, the interpreter's tiers about one of them.
 [doc("Before a PR merges: every ignored corpus tier (two hours or more)")]
 [group('local')]
-premerge: (_steps "premerge" "tier-append tier-exports tier-realize tier-watermark tier-lexer tier-interp tier-codes tier-arlington tier-size tier-fields tier-pages _corpus-ran")
+premerge: (_steps "premerge" "tier-append tier-exports tier-realize tier-watermark tier-lexer tier-interp tier-text tier-codes tier-arlington tier-size tier-fields tier-pages _corpus-ran")
 
 [doc("The plan agrees with itself: tables against files, status lines, links, size budgets (AGENTS.md)")]
 [group('local')]
@@ -501,6 +501,34 @@ tier-arlington:
 [group('corpus')]
 tier-interp:
     scripts/test-capped.sh cargo test -p sheaf-render --release --test content_interp -- --ignored --nocapture --exact every_page_is_interpreted_within_the_caps glyph_boxes_are_pdfium_characters_on_every_page pages_written_again_render_the_same
+
+# Every page's text from the PDF family beside PDFium's, over the files
+# tier-interp reads (M18 slice 27): each page classed by how the two
+# differ, and the spaces, breaks, characters, boxes and turns only one has,
+# what sheaf makes of each, and the pages with text by one alone, counted,
+# every count held exactly by set (tests/text_corpus_held.tsv;
+# SHEAF_TEXT_WRITE_HELD=1 writes it from a whole run). PDFium reads on one
+# thread, the files in order, so two runs count the same.
+# SHEAF_TEXT_DUMP=<an absolute path> also writes a line a page there, to
+# set beside another run's with `just text-compare`;
+# SHEAF_TEXT_ONLY=<paths, comma-separated> narrows it, prints where each
+# page first differs, and holds nothing. In release, about three
+# minutes once built.
+[doc("Every page's text from the PDF family beside PDFium's, each difference classed and held (SHEAF_TEXT_ONLY narrows it, SHEAF_TEXT_DUMP writes a line a page)")]
+[group('corpus')]
+tier-text:
+    scripts/test-capped.sh cargo test -p sheaf-render --release --test text_corpus -- --ignored --nocapture --exact every_page_s_text_beside_pdfium_s
+
+# The pages whose text got worse between two of tier-text's dumps, a line
+# each on standard output (nothing else is): a worse class, words as sheaf
+# reads them that were PDFium's and aren't, or text the family no longer
+# has; and on standard error how many, and how many pages only one has.
+[doc("The pages whose text got worse from one of tier-text's dumps to another")]
+[group('corpus')]
+text-compare a b:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SHEAF_TEXT_COMPARE="{{ absolute_path(a) }},{{ absolute_path(b) }}" scripts/test-capped.sh cargo test -p sheaf-render --release --test text_corpus -- --ignored --nocapture --exact text_compare | sed -n 's/^worse\t//p'
 
 # What every page of the files tier-interp reads shows, a line a page (its
 # glyphs counted, a checksum of each glyph's code, text and box, and one
