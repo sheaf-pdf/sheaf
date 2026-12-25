@@ -572,7 +572,10 @@ fn edit_and_check(d: &mut Document, tier: Tier, set: Set, out: &mut Outcome) -> 
             } else {
                 "left alone"
             };
-            let how = format!("page {at} ({edit}, {:?}): {differ} px", view.engine);
+            let mut how = format!("page {at} ({edit}, {:?}): {differ} px", view.engine);
+            if differ != usize::MAX {
+                how += &apart_by(&ours.data, &theirs.data, ours.width as usize);
+            }
             match differ <= ANTI_ALIASING_PX {
                 true => out.within.push(how),
                 false => out.differing.push(how),
@@ -580,6 +583,22 @@ fn edit_and_check(d: &mut Document, tier: Tier, set: Set, out: &mut Outcome) -> 
         }
     }
     Ok(())
+}
+
+/// How far two renders `width` pixels wide are apart: the most levels any
+/// channel differs by, and the box of the pixels that differ.
+fn apart_by(ours: &[u8], theirs: &[u8], width: usize) -> String {
+    let (mut levels, mut at) = (0, [usize::MAX, usize::MAX, 0, 0]);
+    for (i, (a, b)) in ours.chunks(4).zip(theirs.chunks(4)).enumerate() {
+        if a != b {
+            let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+            levels = levels.max(most.unwrap_or(0));
+            let (x, y) = (i % width, i / width);
+            at = [at[0].min(x), at[1].min(y), at[2].max(x), at[3].max(y)];
+        }
+    }
+    let [x0, y0, x1, y1] = at;
+    format!(", at most {levels} levels, in {x0},{y0} to {x1},{y1}")
 }
 
 /// How a page `ours` points large by sheaf differs from its size by PDFium,
