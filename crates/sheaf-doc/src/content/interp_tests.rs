@@ -28,6 +28,7 @@ use crate::pdf::{
     dictionary,
 };
 
+use crate::Rotation;
 use crate::content::fixture::{self, Fixture};
 use crate::content::{
     Concat, ContentFault, FillRule, Font, Fonts, Objects, PageTextError, Paint, ReadObjects,
@@ -364,7 +365,7 @@ fn predefined_cmaps_place_their_glyphs() {
     let mut expected = [
         at(0x41, 264, "A", 100.0, 105.0, 700.0), at(0x82a0, 843, "あ", 105.0, 115.0, 700.0),
         at(0x889f, 1125, "亜", 115.0, 124.0, 700.0), at(0xb1, 343, "ｱ", 124.0, 127.0, 700.0),
-        at(0x41, 264, "A", 100.0, 105.0, 680.0), at(0x20, 231, "\u{2002}", 105.0, 107.5, 680.0),
+        at(0x41, 264, "A", 100.0, 105.0, 680.0), at(0x20, 231, " ", 105.0, 107.5, 680.0),
         at(0x41, 264, "A", 113.5, 118.5, 680.0),
         at(0x41, 34, "A", 100.0, 105.5, 660.0), at(0x3042, 843, "あ", 105.5, 115.0, 660.0),
         at(0x65e5, 3284, "日", 115.0, 123.5, 660.0),
@@ -1297,7 +1298,14 @@ fn text_is_read_past_a_damaged_form_alone() {
             lent: false,
         };
         let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
-        page_text(&source, &contents, f.resources(), &lim, &fonts)
+        page_text(
+            &source,
+            &contents,
+            f.resources(),
+            Rotation::R0,
+            &lim,
+            &fonts,
+        )
     };
     let text = read(&f.pdf, damaged).expect("read past the form");
     assert_eq!(text.text(), "a\nA\na\nb\na");
@@ -1311,7 +1319,7 @@ fn text_is_read_past_a_damaged_form_alone() {
     );
     f.pdf.objects.insert(contents[0], broken.into());
     let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
-    match page_text(&f.pdf, &contents, f.resources(), &lim, &fonts) {
+    match page_text(&f.pdf, &contents, f.resources(), Rotation::R0, &lim, &fonts) {
         Err(PageTextError::Content(ContentFault::Stream { stream, .. })) => {
             assert_eq!(stream, contents[0]);
         }

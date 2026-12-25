@@ -81,8 +81,8 @@
 //!   box and angle), and its counts that aren't 0; and a line a file that
 //!   doesn't open.
 //! - `SHEAF_TEXT_ONLY=<corpus paths, comma-separated>` ([`ONLY`]) reads
-//!   those alone, prints their lines and where each page first differs,
-//!   and holds nothing.
+//!   those alone, prints their lines, where each page first differs
+//!   and the ink each side has more of, and holds nothing.
 //! - `SHEAF_TEXT_WRITE_HELD=1` ([`WRITE_HELD`]) writes [`HELD`] from what
 //!   a whole run counts.
 //! - `SHEAF_TEXT_COMPARE=<a>,<b>` ([`COMPARE`]), for the other ignored
@@ -568,6 +568,16 @@ fn more_of(counts: &mut Counts, theirs: &Side, ours: &Side) -> [BTreeMap<char, u
     more
 }
 
+/// The `n` characters of `more` there are most of, and how many of each.
+fn most_of(more: &BTreeMap<char, u64>, n: usize) -> String {
+    let mut most: Vec<(u64, char)> = more.iter().map(|(c, n)| (*n, *c)).collect();
+    most.sort_unstable_by(|a, b| b.cmp(a));
+    let most: Vec<String> = (most.iter().take(n))
+        .map(|(n, c)| format!("{c:?} (U+{:04X}) {n}", u32::from(*c)))
+        .collect();
+    most.join(", ")
+}
+
 /// What one side reads where it first differs from the other, and that.
 fn first_difference(theirs: &str, ours: &str) -> Option<String> {
     let (t, o): (Vec<char>, Vec<char>) = (theirs.chars().collect(), ours.chars().collect());
@@ -650,7 +660,8 @@ struct File {
     more: [BTreeMap<char, u64>; 2],
     /// Its dump's lines.
     lines: Vec<String>,
-    /// Where each page first differs, for a narrowed run.
+    /// Where each page first differs, and the ink each side has more of, for
+    /// a narrowed run.
     differences: Vec<String>,
     panics: Vec<String>,
 }
@@ -775,6 +786,13 @@ fn file(path: &str, set: &str, read: Read) -> File {
             for (what, theirs, ours) in texts {
                 if let Some(d) = first_difference(&theirs, &ours) {
                     let at = format!("{path} page {}, {what}, {d}", i + 1);
+                    out.differences.push(at);
+                }
+            }
+            for (side, more) in ["PDFium", "the family"].iter().zip(&page.more) {
+                if !more.is_empty() {
+                    let most = most_of(more, 12);
+                    let at = format!("{path} page {}, ink {side} has more of: {most}", i + 1);
                     out.differences.push(at);
                 }
             }
@@ -917,15 +935,8 @@ fn every_page_s_text_beside_pdfium_s() {
         }
     }
     for (side, more) in ["PDFium", "the family"].iter().zip(&more) {
-        let mut most: Vec<(u64, char)> = more.iter().map(|(c, n)| (*n, *c)).collect();
-        most.sort_unstable_by(|a, b| b.cmp(a));
-        let most: Vec<String> = (most.iter().take(30))
-            .map(|(n, c)| format!("{c:?} (U+{:04X}) {n}", u32::from(*c)))
-            .collect();
-        eprintln!(
-            "tier-text: ink {side} has more of, the most of it: {}",
-            most.join(", ")
-        );
+        let most = most_of(more, 30);
+        eprintln!("tier-text: ink {side} has more of, the most of it: {most}");
     }
     eprintln!(
         "tier-text: {:<24}{:>12}  {}",

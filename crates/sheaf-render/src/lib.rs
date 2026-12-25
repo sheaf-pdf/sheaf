@@ -490,8 +490,22 @@ pub mod pdfium {
             let p = self.document().pages().get(page.0 as i32)?;
             let text = p.text()?;
             let mut out = Vec::new();
+            // The first half of a character past U+FFFF, which PDFium
+            // gives as the two UTF-16 has it in.
+            let mut half = None;
             for c in text.chars().iter() {
-                let Some(ch) = c.unicode_char() else { continue };
+                let value = c.unicode_value();
+                let ch = match (half.take(), value) {
+                    (_, 0xD800..0xDC00) => {
+                        half = Some(value);
+                        continue;
+                    }
+                    (Some(high), 0xDC00..0xE000) => {
+                        char::from_u32(0x10000 + ((high - 0xD800) << 10) + (value - 0xDC00))
+                    }
+                    _ => char::from_u32(value),
+                };
+                let Some(ch) = ch else { continue };
                 // PDFium's boxes are in the page's user space: PageSpace.
                 let rect = if c.is_generated().unwrap_or(false) {
                     None

@@ -5315,6 +5315,7 @@ dependencies = [
  "pdf-semantics",
  "thiserror 2.0.21",
  "unicode-bidi",
+ "unicode-normalization",
  "unicode-segmentation",
 ]
 

@@ -350,7 +350,8 @@ fn read_text(
     fonts: &content::Fonts,
     lim: &Limits,
 ) {
-    let Ok(text) = content::laid_out(&page.pdf, content, page.resources(), lim, fonts) else {
+    let (upright, resources) = (crate::Rotation::R0, page.resources());
+    let Ok(text) = content::laid_out(&page.pdf, content, resources, upright, lim, fonts) else {
         return;
     };
     let chars = crate::PageChars::from_text_page(&text);

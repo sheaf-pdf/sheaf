@@ -882,7 +882,14 @@ mod tests {
         let page = content::fixture::fuzz_page();
         let content = content::Concat::new(&[content]);
         let (lim, fonts) = (Limits::DEFAULT, content::Fonts::default());
-        let text = content::laid_out(&page.pdf, &content, page.resources(), &lim, &fonts);
+        let text = content::laid_out(
+            &page.pdf,
+            &content,
+            page.resources(),
+            Rotation::R0,
+            &lim,
+            &fonts,
+        );
         PageChars::from_text_page(&text.unwrap())
     }
 

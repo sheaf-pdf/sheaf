@@ -370,7 +370,15 @@ impl Source {
         let (contents, resources) = self.page(index).map_or((&[][..], None), |page| {
             (&page.contents[..], page.resources.as_deref())
         });
-        page_text(&self.pdf, contents, resources, &self.limits, fonts)
+        let rotation = self.geom(index).rotate;
+        page_text(
+            &self.pdf,
+            contents,
+            resources,
+            rotation,
+            &self.limits,
+            fonts,
+        )
     }
 
     /// Whether page `index`'s blocks have been read.

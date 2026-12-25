@@ -13,6 +13,7 @@
 
 use super::Fonts;
 use super::page::{Concat, ContentFault, Objects, PageContent, ReadObjects, Unkept};
+use crate::Rotation;
 use crate::pdf::gfx::{self, TextPage, TextPageOpts};
 use crate::pdf::{Object, ObjectId};
 use crate::source::Limits;
@@ -30,7 +31,8 @@ pub enum PageTextError {
 }
 
 /// The text of a page of `objects`: what the streams `contents` names draw
-/// with `resources`, the page's `/Resources` as written, within `lim`.
+/// with `resources`, the page's `/Resources` as written, within `lim`; put
+/// in order as the page is seen, turned by `rotation`, its own `/Rotate`.
 /// `fonts` is `objects`' own ([`Fonts`] keeps a font by its object's
 /// number) and reads their programs, which the characters' boxes are
 /// from: [`Fonts::default`], not [`Fonts::for_text`].
@@ -38,11 +40,13 @@ pub fn page_text(
     objects: &impl ReadObjects,
     contents: &[ObjectId],
     resources: Option<&Object>,
+    rotation: Rotation,
     lim: &Limits,
     fonts: &Fonts,
 ) -> Result<TextPage, PageTextError> {
     let content = PageContent::read(objects, contents, lim)?;
-    Ok(laid_out(objects, content.concat(), resources, lim, fonts)?)
+    let content = content.concat();
+    Ok(laid_out(objects, content, resources, rotation, lim, fonts)?)
 }
 
 /// [`page_text`] of `content`, a page's streams as one. What `objects`
@@ -52,15 +56,17 @@ pub(crate) fn laid_out(
     objects: &impl ReadObjects,
     content: &Concat,
     resources: Option<&Object>,
+    rotation: Rotation,
     lim: &Limits,
     fonts: &Fonts,
 ) -> Result<TextPage, gfx::Error> {
+    let rotation = gfx::Rotation::from_degrees(rotation.degrees().into());
     TextPage::extract(
         Objects::new(objects, &Unkept::default()),
         content,
         resources,
         fonts,
-        TextPageOpts::DEFAULT,
+        TextPageOpts::DEFAULT.with_rotation(Some(rotation)),
         &mut lim.content.bounds().budget(),
     )
 }

@@ -13,11 +13,15 @@
 //!   gives the heights of. The family takes Adobe's, PDFium those of the
 //!   face it draws in, the system's where it has one, each taller. Their
 //!   boxes are held along the line, and to lie within PDFium's across it.
-//! - [`the_family_loses_which_way_text_runs`]: two pages read otherwise
-//!   altogether.
+//! - [`pdfium_s_boxes_break_lines_the_family_reads_whole`]: two pages read
+//!   otherwise altogether.
 //!
-//! [`spaces_and_lines_are_pdfium_s`] sets the text itself beside PDFium's,
-//! on a page for each rule that says where a space or a line's end goes.
+//! [`spaces_and_lines_are_pdfium_s`], [`characters_are_pdfium_s`] and
+//! [`a_turned_page_is_read_as_it_s_shown`] set the text itself beside
+//! PDFium's, on a page for each rule that says where a space or a line's
+//! end goes, what a character is and which comes first;
+//! [`what_the_family_reads_better_is_held`] has the ones the family's
+//! isn't PDFium's for on purpose.
 //!
 //! What differs over real files is another matter: these pages are small.
 //!
@@ -59,7 +63,6 @@ const HELD: &[HeldLine] = &[
     ("fonts", 0, 4, "\u{1}\u{2}", "\u{1}\u{2} ", LINE_END),
     ("fonts", 0, 6, "A A", "A A ", LINE_END),
     ("fonts", 0, 10, "\u{1}\u{a00}a", "\u{1}\u{a00} a", TOUCHING),
-    ("predefined CMaps", 0, 1, "A\u{2002}A", "A A", "PDFium reads an en space as a space"),
     ("forms", 0, 0, "ba b", "b a b", "PDFium generates a space between glyphs that overlap, their baselines 3 pt apart"),
 ];
 
@@ -109,8 +112,16 @@ fn saved(mut pdf: Pdf) -> Vec<u8> {
 
 /// A Letter page drawing `content`, Helvetica its `/F1`, and its `/F2` a
 /// Type0 font of codes of two bytes, its space, code 3, 200 wide and every
-/// other glyph 1000.
+/// other glyph 1000, and its `/F3` Helvetica with a `/ToUnicode` that says
+/// its digits are, from 1, a ligature of f and i, a Hebrew alef and bet, a
+/// shin with its dot, a soft hyphen, a character past U+FFFF, and an Arabic
+/// ligature of lam and alef.
 fn drawing(content: &[u8]) -> Vec<u8> {
+    drawing_turned(content, 0)
+}
+
+/// [`drawing`]'s page, its `/Rotate` `degrees`.
+fn drawing_turned(content: &[u8], degrees: i64) -> Vec<u8> {
     let mut pdf = ocr::pages_drawing(&[content]);
     let page = pdf.page_iter().next().expect("one page");
     let helvetica = dictionary! {
@@ -145,8 +156,18 @@ fn drawing(content: &[u8]) -> Vec<u8> {
         "DescendantFonts" => vec![descendant.into()],
         "ToUnicode" => to_unicode,
     };
-    let fonts = dictionary! { "F1" => helvetica, "F2" => wide };
+    let mut mapped = helvetica.clone();
+    let to_unicode = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"1 begincodespacerange <00> <FF> endcodespacerange\n\
+          7 beginbfchar <31> <FB01> <32> <05D0> <33> <05D1> <34> <FB2A> \
+          <35> <00AD> <36> <D835DEFD> <37> <FEFB> endbfchar"
+            .to_vec(),
+    ));
+    mapped.set("ToUnicode", to_unicode);
+    let fonts = dictionary! { "F1" => helvetica, "F2" => wide, "F3" => mapped };
     let page = pdf.get_dictionary_mut(page).expect("its page");
+    page.set("Rotate", degrees);
     page.set("Resources", dictionary! { "Font" => fonts });
     saved(pdf)
 }
@@ -289,14 +310,12 @@ fn a_page_s_characters_are_pdfium_s_or_held() {
 }
 
 /// Two pages the family reads otherwise than PDFium, held as they are:
-/// text turned up the page that an `/ActualText` replaces has boxes
-/// squared to the page, so it's taken for upright text, and its characters
-/// split across the line, not along it (PDFium splits them so too, but
-/// knows which way they run); and text of a negative size, which runs
-/// backward, is one line of the family's, where the boxes PDFium gives it
-/// put its last letter on a line of its own.
+/// text turned up the page that an `/ActualText` replaces, whose
+/// characters PDFium splits across the line, not along it, so each is on a
+/// line of its own; and text of a negative size, which runs backward, whose
+/// last letter the box PDFium gives it puts on another line.
 #[test]
-fn the_family_loses_which_way_text_runs() {
+fn pdfium_s_boxes_break_lines_the_family_reads_whole() {
     let read = |content: &[u8]| {
         let bytes = drawing(content);
         [family(&bytes), pdfium(&bytes)].map(|pages| {
@@ -309,7 +328,7 @@ fn the_family_loses_which_way_text_runs() {
     assert_eq!(
         replaced,
         [
-            (Rotation::R0, "Up".to_string()),
+            (Rotation::R90, "Up".to_string()),
             (Rotation::R90, "U\np".to_string())
         ]
     );
@@ -397,5 +416,89 @@ fn spaces_and_lines_are_pdfium_s() {
         let src = forms::source(bytes);
         let ours = src.text_page(0, &Fonts::default()).expect("its text");
         assert_eq!(ours.text_dehyphenated(), *expected, "the family: {content}");
+    }
+}
+
+/// The family's text and PDFium's of the page drawing `content`, turned
+/// `degrees`.
+fn both(content: &str, degrees: i64) -> [String; 2] {
+    let bytes = drawing_turned(content.as_bytes(), degrees);
+    let engine = PdfiumEngine::open_bytes(bytes.as_slice().into(), None).expect("it opens");
+    let theirs = engine.page_chars(PageIndex(0)).expect("its characters");
+    let theirs: String = theirs.iter().map(|c| c.ch).collect();
+    let src = forms::source(bytes);
+    let ours = src.text_page(0, &Fonts::default()).expect("its text");
+    [ours.text().to_string(), theirs.replace("\r\n", "\n")]
+}
+
+/// What a page's text has for what its fonts say, the family's PDFium's:
+/// presentation forms as their letters, WinAnsi's second hyphen, and text
+/// written right to left in the order it's read, its brackets turned about
+/// and an `/ActualText` as it is.
+#[test]
+fn characters_are_pdfium_s() {
+    let pages: &[(&str, &str)] = &[
+        ("(of1ce) Tj", "office"),
+        ("(4) Tj", "\u{5E9}\u{5C1}"),
+        ("(7) Tj", "\u{644}\u{627}"),
+        ("(6) Tj", "\u{1D6FD}"),
+        ("/F1 12 Tf (well\\255known) Tj", "well-known"),
+        ("(par5ty) Tj", "par\u{AD}ty"),
+        ("(32) Tj", "\u{5D0}\u{5D1}"),
+        ("(\\(32\\)) Tj", "(\u{5D0}\u{5D1})"),
+        ("([32]) Tj", "[\u{5D0}\u{5D1}]"),
+        ("(32 ab 23) Tj", "\u{5D1}\u{5D0} ab \u{5D0}\u{5D1}"),
+        ("(ab 32 cd) Tj", "ab \u{5D0}\u{5D1} cd"),
+        (
+            "/Span << /ActualText <FEFF05D005D1> >> BDC (ab) Tj EMC",
+            "\u{5D0}\u{5D1}",
+        ),
+    ];
+    for (content, expected) in pages {
+        let read = both(&format!("BT /F3 12 Tf 50 700 Td {content} ET"), 0);
+        assert_eq!(read, [*expected; 2], "{content}");
+    }
+}
+
+/// Where the family's text is another than PDFium's on purpose, held as
+/// both read it: brackets a font says are the ones they're read as, which
+/// PDFium turns about all the same, so they close before they open; and
+/// quotation marks, which it turns about too, and which aren't the other of
+/// their pair however they're read; and an `/ActualText`'s letters and
+/// brackets, whose order it takes for the one they're seen in.
+#[test]
+fn what_the_family_reads_better_is_held() {
+    let pages: &[(&str, &str, &str)] = &[
+        ("(\\)32\\() Tj", "(\u{5D0}\u{5D1})", ")\u{5D0}\u{5D1}("),
+        (
+            "(3\\2232) Tj",
+            "\u{5D0}\u{201C}\u{5D1}",
+            "\u{5D0}\u{201D}\u{5D1}",
+        ),
+        (
+            "/Span << /ActualText <FEFF05D0002805D10029> >> BDC (ab) Tj EMC",
+            "\u{5D0}(\u{5D1})",
+            "(\u{5D1})\u{5D0}",
+        ),
+    ];
+    for (content, ours, theirs) in pages {
+        let read = both(&format!("BT /F3 12 Tf 50 700 Td {content} ET"), 0);
+        assert_eq!(read, [*ours, *theirs], "{content}");
+    }
+}
+
+/// What's level across the page as it's shown, its `/Rotate` applied, is
+/// read in order across it, whichever way most of its text runs.
+#[test]
+fn a_turned_page_is_read_as_it_s_shown() {
+    let content = "BT /F1 12 Tf 0 1 -1 0 300 260 Tm (world) Tj \
+        0 1 -1 0 300 220 Tm (hello) Tj \
+        1 0 0 1 50 700 Tm (a line of text that runs along the page) Tj ET";
+    let rest = "\na line of text that runs along the page";
+    for (degrees, first) in [(0, "world hello"), (90, "hello world")] {
+        assert_eq!(
+            both(content, degrees),
+            [first; 2].map(|t| format!("{t}{rest}"))
+        );
     }
 }

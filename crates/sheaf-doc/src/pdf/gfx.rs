@@ -56,8 +56,9 @@ pub use pdf_gfx::{BoxBorder, BoxBorderStyle, DefaultAppearance};
 /// A page's text laid out (M18 slice 27): its characters in reading order,
 /// each with where it's drawn ([`PageChar`], its box a [`Quad`]), and the
 /// spaces and line breaks between them, as PDFium's text page has them
-/// ([`TextPage`]), under its options ([`TextPageOpts`]).
-pub use pdf_gfx::{PageChar, Quad, TextPage, TextPageOpts};
+/// ([`TextPage`]), under its options ([`TextPageOpts`], how the page is
+/// turned a [`Rotation`]).
+pub use pdf_gfx::{PageChar, Quad, Rotation, TextPage, TextPageOpts};
 
 /// What an event carries that only tests name: a clip's parts, an image
 /// and a shading drawn, the marked ranges an event is in, and which use of
