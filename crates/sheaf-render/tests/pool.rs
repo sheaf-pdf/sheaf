@@ -514,7 +514,7 @@ fn renders_asked_for_together_render_once_for_each() {
 }
 
 /// An opener that panics, as one over a malformed file might, fails its
-/// own requests with why, a render and the form's kind alike, and isn't
+/// own requests with why, a render and an open alike, and isn't
 /// tried again; the worker goes on serving every other engine.
 #[test]
 fn a_panic_fails_only_its_own_requests() {
@@ -534,8 +534,8 @@ fn a_panic_fails_only_its_own_requests() {
         format!("{failed:#}").contains("a malformed file"),
         "{failed:#}"
     );
-    let asked = block_on(pool.pool.form_type(panics)).unwrap();
-    let asked = asked.expect_err("nor for a query");
+    let asked = block_on(pool.pool.open(panics)).unwrap();
+    let asked = asked.expect_err("nor to open");
     assert_eq!(format!("{failed:#}"), format!("{asked:#}"));
     pool.group(1, &bytes);
     assert_eq!(pool.open(), [1].into());
@@ -557,7 +557,7 @@ fn an_engine_whose_source_is_gone_closes() {
 }
 
 /// An engine that doesn't open is tried once while its source lives:
-/// asked for again, by a render or for its form's kind, it fails as it did, a wrong
+/// asked for again, by a render or to open, it fails as it did, a wrong
 /// password still told as one, and isn't opened. Once its source is gone
 /// it's forgotten, and its key opens anew.
 #[test]
@@ -570,8 +570,8 @@ fn an_engine_that_fails_to_open_is_tried_once() {
     };
     let failed = render(0, &junk).expect("junk doesn't open");
     let again = render(0, &junk).expect("nor again");
-    let asked = block_on((pool.pool).form_type(pool.target(0, &junk, true, Budget::Screen)));
-    let asked = asked.unwrap().expect_err("nor for a query");
+    let asked = block_on((pool.pool).open(pool.target(0, &junk, true, Budget::Screen)));
+    let asked = asked.unwrap().expect_err("nor to open");
     assert_eq!(pool.probe(0).opens(), 1);
     assert_eq!(format!("{failed:#}"), format!("{again:#}"));
     assert_eq!(format!("{failed:#}"), format!("{asked:#}"));
@@ -631,7 +631,7 @@ fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback() {
     assert_eq!(drawn.raster.data, want.raster.data);
     let failed = block_on(pool.pool.render(first(target(0, &junk)))).unwrap();
     assert!(is_refused(&failed.err().expect("no fallback")));
-    let asked = block_on(pool.pool.form_type(target(0, &junk))).unwrap();
+    let asked = block_on(pool.pool.open(target(0, &junk))).unwrap();
     assert!(is_refused(&asked.unwrap_err()));
     assert_eq!((told.load(Ordering::SeqCst), pool.probe(0).opens()), (3, 1));
     let plain = form();

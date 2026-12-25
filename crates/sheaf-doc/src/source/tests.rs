@@ -418,6 +418,30 @@ fn a_cap_broken_reading_a_kid_is_the_reader_s_own_error() {
     );
 }
 
+/// A form past the reader's caps fails nothing at the open, which reads its
+/// kind: the file is one of no form, and its pages are there.
+#[test]
+fn a_cap_broken_reading_the_form_s_kind_is_no_form() {
+    use crate::pdf::forms::FormKind;
+    let of = |form: &str| {
+        let objects = [
+            object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R /NeedsRendering true >>",
+            ),
+            object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            object(3, "<< /Type /Page /Parent 2 0 R >>"),
+            object(4, form),
+        ];
+        let src = open(&objects).unwrap();
+        (src.page_count(), src.form_kind())
+    };
+    assert_eq!(of("<< /XFA [] >>"), (1, FormKind::XfaFull));
+    let nested = format!("{}{}", "[".repeat(300), "]".repeat(300));
+    let deep = of(&format!("<< /XFA [] /A {nested} >>"));
+    assert_eq!(deep, (1, FormKind::None));
+}
+
 /// The root's `/Kids`, `n` pages from object `first` on, under a root
 /// with `keys`.
 fn root(first: u32, n: u32, keys: &str) -> (u32, Vec<u8>) {

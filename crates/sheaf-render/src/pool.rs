@@ -50,11 +50,11 @@
 //! renders of one page of one engine by one job, drawing and format in a
 //! batch render once, and each is answered with the image, whoever asked
 //! (the pool is the whole process's); a render whose receivers are all
-//! dropped is skipped; and what's asked of an engine's document
-//! ([`EnginePool::form_type`]) runs in the order it came, before the
+//! dropped is skipped; and an engine asked only to open
+//! ([`EnginePool::open`]) opens in the order it was asked, before the
 //! batch's renders. A page's text is no engine's to read (sheaf-ops'
-//! `Text`). The worker blocks on its channel, and ends when the last handle
-//! is dropped.
+//! `Text`), nor is a document's kind of form (`Source::form_kind`). The
+//! worker blocks on its channel, and ends when the last handle is dropped.
 //!
 //! **Panics:** an opener, a fallback or a render that panics (a malformed
 //! file) fails its own request with why, as an engine that doesn't open
@@ -72,7 +72,7 @@ use futures::channel::oneshot;
 use sheaf_image::raster::PixelFormat;
 
 use crate::pdfium::PdfiumEngine;
-use crate::{Draw, FormType, Job, PageIndex, RenderRequest, Rendered, is_refused};
+use crate::{Draw, Job, PageIndex, RenderRequest, Rendered, is_refused};
 
 /// The screen's group and patch engines at most, pinned ones included:
 /// two groups for each pane of a split window and two for the thumbnail
@@ -271,7 +271,7 @@ impl std::error::Error for Shared {
 }
 
 /// `f`'s result, a panic in it an error saying `what` panicked: one
-/// malformed file or query fails its own request, and the worker goes on.
+/// malformed file fails its own request, and the worker goes on.
 pub fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|panic| {
         let why = (panic.downcast_ref::<&str>().copied())
@@ -309,10 +309,6 @@ fn answer(mut replies: Vec<Reply>, done: Result<Rendered>) {
 /// Where a render's answer goes.
 type Reply = oneshot::Sender<Result<Rendered>>;
 
-/// What's asked of an engine's document, given the engine, or why there's
-/// none.
-type Work = Box<dyn FnOnce(Result<&PdfiumEngine>) + Send>;
-
 /// Where a render whose engine didn't open, for `e`, draws its page
 /// instead: its fallback's engine and page, the fallback run once, when
 /// PDFium refused the engine's bytes; otherwise it fails, for `e`.
@@ -323,7 +319,7 @@ fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Targ
 
 enum Msg<K> {
     Render(Req<K>, Reply),
-    Ask(Target<K>, Work),
+    Open(Target<K>, oneshot::Sender<Result<()>>),
     Pin(Owner, Vec<K>),
     Look(mpsc::Sender<Look<K>>),
 }
@@ -368,15 +364,13 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
         rx
     }
 
-    /// The kind of form the engine's document has. With no fallback: a
-    /// document asks it of its file's base engine, and is told so when
-    /// PDFium refuses the file.
-    pub fn form_type(&self, target: Target<K>) -> oneshot::Receiver<Result<FormType>> {
+    /// Opens `target`'s engine, if it isn't open, drawing nothing: that it
+    /// is, or why it didn't open. With no fallback: a document asks it of
+    /// its file's base engine as it opens, ahead of its first page, and is
+    /// told so when PDFium refuses the file.
+    pub fn open(&self, target: Target<K>) -> oneshot::Receiver<Result<()>> {
         let (tx, rx) = oneshot::channel();
-        let work: Work = Box::new(move |engine| {
-            let _ = tx.send(engine.and_then(|e| guarded("a query", || Ok(e.form_type()))));
-        });
-        self.send(Msg::Ask(target, work));
+        self.send(Msg::Open(target, tx));
         rx
     }
 
@@ -497,7 +491,13 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                             None => renders.push((req, vec![reply])),
                         }
                     }
-                    Msg::Ask(target, work) => self.ask(&target, work),
+                    Msg::Open(target, reply) => {
+                        let opened = self.engine(&target).map(|_| ());
+                        if opened.is_ok() {
+                            self.settle(target.budget);
+                        }
+                        let _ = reply.send(opened);
+                    }
                     Msg::Pin(owner, keys) => self.pin(owner, keys),
                     Msg::Look(reply) => looks.push(reply),
                 }
@@ -573,17 +573,6 @@ impl<K: Clone + Eq + Hash> Worker<K> {
             pages: HashSet::new(),
             held,
         })
-    }
-
-    /// Runs `work` on `target`'s engine, or tells it why there's none.
-    fn ask(&mut self, target: &Target<K>, work: Work) {
-        match self.engine(target) {
-            Ok(slot) => {
-                work(Ok(&slot.engine));
-                self.settle(target.budget);
-            }
-            Err(e) => work(Err(e)),
-        }
     }
 
     fn render(&mut self, mut req: Req<K>) -> Result<Rendered> {

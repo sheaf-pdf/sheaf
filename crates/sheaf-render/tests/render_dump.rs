@@ -102,13 +102,14 @@ use std::time::Instant;
 
 use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::forms::fixture::Form;
+use sheaf_doc::pdf::forms::FormKind;
 use sheaf_doc::pdf::render::BackendError;
 use sheaf_doc::pdf::render::pdfium::{Error as PdfiumError, LoadFailure};
 use sheaf_doc::pdf::{Object, Stream, dictionary, literal};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, FormType, Job, PageIndex};
+use sheaf_render::{Draw, Job, PageIndex};
 
 /// How wide each page is drawn, in pixels: a pixel a point on a Letter
 /// page.
@@ -274,12 +275,14 @@ fn named(failure: LoadFailure) -> String {
 
 /// The dump's word for a form's type. The dump names what it writes
 /// itself, never by a type's `Debug`.
-fn form_word(form: FormType) -> &'static str {
+fn form_word(form: FormKind) -> &'static str {
     match form {
-        FormType::None => "none",
-        FormType::AcroForm => "acroform",
-        FormType::XfaForeground => "xfa-foreground",
-        FormType::XfaFull => "xfa-full",
+        FormKind::None => "none",
+        FormKind::AcroForm => "acroform",
+        FormKind::XfaForeground => "xfa-foreground",
+        FormKind::XfaFull => "xfa-full",
+        // The family's type may gain a kind; PDFium has these four.
+        other => panic!("{other:?}"),
     }
 }
 

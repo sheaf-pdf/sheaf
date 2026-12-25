@@ -492,7 +492,7 @@ fn a_base_pdfium_refuses_draws_every_page_from_its_realization() {
     }
     let other = opened(bytes, "refused.pdf", None);
     let again = Views::new(views.pool().clone());
-    let asked = block_on(views.pool().form_type(again.base(other.primary(), budget)));
+    let asked = block_on(views.pool().open(again.base(other.primary(), budget)));
     assert!(is_refused(&asked.unwrap().unwrap_err()));
     assert!(other.primary().base_refused());
 }

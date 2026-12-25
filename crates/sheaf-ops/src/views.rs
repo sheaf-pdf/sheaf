@@ -223,8 +223,8 @@ impl Views {
     }
 
     /// Source `src`'s base engine, opened in `budget`: what its untouched
-    /// pages render from, and what a document asks of its file (its form). It doesn't keep the source, and tells
-    /// it when PDFium refuses its bytes.
+    /// pages render from, and what a document opens with its file. It
+    /// doesn't keep the source, and tells it when PDFium refuses its bytes.
     pub fn base(&self, src: &Src, budget: Budget) -> Target<EngineKey> {
         let (weak, probe) = (src.downgrade(), src.downgrade());
         let open = move || {

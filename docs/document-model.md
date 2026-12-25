@@ -4537,10 +4537,10 @@ as a render does), so text, Find, Patterns, selection, plugin text, OCR's
 source, and printing it
 prints sheaf's own print file from memory, as every print does (Text and
 printing), and from slice 15 Trim White measures its pages through the
-views too (Crop as geometry). What still fails on it is the form type's
-query, which has no page to fall back to and is how the document learns
-of the refusal. The document's notice says its pages are drawn from
-sheaf's copy.
+views too (Crop as geometry). What still fails on it is the opening of
+its base engine (`EnginePool::open`), which has no page to fall back to
+and is how the document learns of the refusal. The document's notice says
+its pages are drawn from sheaf's copy.
 
 **The overlay** is an emission (`EmitScope::Pages`, `EmitBase::Overlay`)
 over the source's bytes, with that source the emission's own, its
@@ -4629,9 +4629,10 @@ own `Read + Seek` before, slice 2); `Opener::base` or
 source is still a document's (a `Weak<Source>`). The pool is generic over
 its key and knows nothing of the realizer: sheaf-render depends on
 sheaf-doc only for the door to the family's render backend
-(`sheaf_doc::pdf::render`). It draws, and answers for a document's form
-type (`form_type`); reading text on it, by queries and walks over a
-document's pages (slice 14), went with M18 slice 27. Renders (`Req`) keep
+(`sheaf_doc::pdf::render`). It draws, and opens an engine that is asked
+only to open (`open`); reading text on it, by queries and walks over a
+document's pages (slice 14), and a document's form type went with M18
+slice 27. Renders (`Req`) keep
 the old worker's ways: priorities, and a dropped receiver's render
 skipped. Requests in a batch for one
 render (an engine's page by one job, drawing and format) render once and
@@ -4734,9 +4735,11 @@ doesn't open does, and the worker serves every other.
   each page through the text service (from slice 14, Text
   and printing; slice 13 had Find read the primary's base engine, and
   selection each page's source's). Opening, recovering and
-  inserting open no engine: `DocView::ask_form_type` asks the primary's
-  base engine for its form type at install, which is what first opens it
-  (the XFA-only bar waits for it), and a PDFium failure there becomes the
+  inserting open no engine: `DocView::open_base_engine` has the primary's
+  base engine opened at install, ahead of the first page (the XFA-only bar
+  waited for it until M18 slice 27; it goes by the kind of form the source
+  read as it opened, `Source::form_kind`, until the form is read), and a
+  PDFium failure there becomes the
   document's notice ("The pages can't be drawn: …") rather than a failed
   open, or, when PDFium refused the file, that its pages are drawn from
   sheaf's copy; a password is the model's reader's to ask for.

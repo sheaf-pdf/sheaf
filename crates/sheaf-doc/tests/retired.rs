@@ -1126,6 +1126,14 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("pool::EnginePool::query", 27),
     ("pool::EnginePool::walk", 27),
     ("pool::Walked", 27),
+    // A document's kind of form is read from its catalog as its source
+    // opens (`Source::form_kind`, the family's `FormKind`): the pool only
+    // opens the engine that was asked it (`EnginePool::open`), for the view
+    // to say when it doesn't open (`DocView::open_base_engine`).
+    ("FormType", 27),
+    ("pool::EnginePool::form_type", 27),
+    ("form_bar::Forms::form_type", 27),
+    ("docview::DocView::ask_form_type", 27),
     // Resources by what they are are pdf-content-streams' (`Res`, made by
     // its constructors and read by `id()` and `body()`; `ResBody`;
     // `ResId`), re-exported by `content`: sheaf has no module of its own
@@ -1331,6 +1339,9 @@ const QUALIFIED_ONLY: &[&str] = &[
     // 27).
     "query",
     "walk",
+    // What PDFium says a document's form is, which tests hold the
+    // family's kind to: `PdfiumEngine`'s, not the pool's (M18 slice 27).
+    "form_type",
     // pdf-content-streams' resources and categories, which `content`
     // re-exports: not the ones sheaf defined (M18 slice 19).
     "Res",

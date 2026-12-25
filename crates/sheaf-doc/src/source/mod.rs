@@ -5,13 +5,13 @@
 //! file is a typed error, never a panic, a hang or memory without bound.
 //!
 //! What a source says about itself is a pure function of its bytes, read
-//! once: the page table when it opens; its conformance claims, what its
-//! pages hold beside their content, its form and signatures, whether its
-//! earlier revisions hold values its form doesn't, the header and footer
-//! sheaf drew, and the watermarks and backgrounds and the streams of their
-//! blocks, when first asked; and whether PDFium
-//! refuses the bytes, once an engine has tried them. Sources come from the
-//! [`Store`](crate::store::Store), one per distinct file.
+//! once: the page table and its kind of form when it opens; its
+//! conformance claims, what its pages hold beside their content, its form
+//! and signatures, whether its earlier revisions hold values its form
+//! doesn't, the header and footer sheaf drew, and the watermarks and
+//! backgrounds and the streams of their blocks, when first asked; and
+//! whether PDFium refuses the bytes, once an engine has tried them. Sources
+//! come from the [`Store`](crate::store::Store), one per distinct file.
 
 pub(crate) mod annots;
 mod conformance;
@@ -27,6 +27,7 @@ pub(crate) mod showing;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +46,7 @@ use crate::generate::Saved;
 use crate::geom::Geom;
 use crate::materialize::emit::catalog::GENERATORS;
 use crate::open::{FileAnnots, FlatOutlineItem};
-use crate::pdf::forms::FieldFont;
+use crate::pdf::forms::{FieldFont, FormKind};
 use crate::pdf::gfx::TextPage;
 use crate::serialize::crypt::Crypt;
 use crate::store::{Blob, BlobCollision, BlobId, BlobKind, MemoryKind, Origin, Src};
@@ -54,14 +55,15 @@ pub use crate::pdf::semantics::xmp::{Conformance, PdfA, PdfUa};
 pub use limits::{ContentLimits, FormLimits, Limits};
 pub use pages::{PageFacts, Parent};
 
-/// A PDF, parsed: its blob, read lazily, how it's encrypted, and its
-/// page table.
+/// A PDF, parsed: its blob, read lazily, how it's encrypted, its page
+/// table and its kind of form.
 pub struct Source {
     blob: Blob,
     crypt: Option<Arc<Crypt>>,
     pdf: LazyPdf,
     limits: Limits,
     pages: Arc<[PageFacts]>,
+    form_kind: FormKind,
     /// Each page's blocks, once asked for, and what's known of the forms
     /// its pages draw.
     blocks: Box<[OnceLock<Arc<PageBlocks>>]>,
@@ -178,12 +180,31 @@ pub enum PageTreeError {
     NoPages,
 }
 
+/// The kind of form `pdf` holds ([`crate::pdf::forms::kind`]), references
+/// followed as far as PDFium follows them. None where its form can't be
+/// read, with a log line: that is [`Source::form`]'s to tell, and no reason
+/// for the file not to open.
+fn form_kind(pdf: &LazyPdf) -> FormKind {
+    let Ok(catalog) = pdf.catalog() else {
+        return FormKind::None;
+    };
+    let failed = RefCell::new(None);
+    let objects = pages::OneHop {
+        pdf,
+        failed: &failed,
+    };
+    crate::pdf::forms::kind(objects, catalog).unwrap_or_else(|e| {
+        log::warn!("the file's kind of form can't be read: {e}");
+        FormKind::None
+    })
+}
+
 impl Source {
     /// `blob` read under `limits`: its cross-reference sections, trailer,
-    /// encryption and page table. A file of no pages doesn't open, but for
-    /// blank pages sheaf made with none, what a document made in memory
-    /// starts from ([`memory::empty`](crate::memory::empty)), and comments
-    /// read as data, which are on no page of their own
+    /// encryption, page table and kind of form. A file of no pages doesn't
+    /// open, but for blank pages sheaf made with none, what a document made
+    /// in memory starts from ([`memory::empty`](crate::memory::empty)), and
+    /// comments read as data, which are on no page of their own
     /// ([`MemoryKind::Comments`]).
     pub(crate) fn open(blob: Blob, limits: &Limits) -> Result<Source, OpenError> {
         let pdf = LazyPdf::open(blob.bytes().clone(), blob.password(), &limits.reader)?;
@@ -200,6 +221,7 @@ impl Source {
             pages => pages?.into(),
         };
         Ok(Source {
+            form_kind: form_kind(&pdf),
             blob,
             crypt,
             pdf,
@@ -459,6 +481,13 @@ impl Source {
     /// what pages inserted from it bring.
     pub fn outline(&self) -> &Arc<[FlatOutlineItem]> {
         (self.outline).get_or_init(|| crate::open::outline(self).into())
+    }
+
+    /// Whether it has a form, and whether that's XFA's, by PDFium's rules,
+    /// read as it opened from its catalog and the form's dictionary alone:
+    /// what's known of its form before [`form`](Self::form) reads it.
+    pub fn form_kind(&self) -> FormKind {
+        self.form_kind
     }
 
     /// Its form: the field tree, the widgets on its pages and what sheaf

@@ -142,19 +142,19 @@ pub(super) fn table(pdf: &LazyPdf) -> Result<Vec<PageFacts>, OpenError> {
     Ok(table.pages)
 }
 
-/// A source's objects as the page tree's walk reads them: one hop a
-/// resolution (`LazyPdf::get`, which keeps what it reads), so the walk
-/// follows a chain of references only as far as PDFium does. An object
-/// that isn't there is none, and one that doesn't read is the file's
-/// damage ([`Why::Damaged`]), which the walk takes for one that isn't
-/// there; but a cap broken ([`Why::Capped`]) or an object that doesn't
-/// decrypt ([`Why::Locked`]) fails the walk, and the reader's own error is
-/// kept in `failed`, for the open to give as it gives it from any other
-/// read. One hop never meets a cycle of references.
+/// A source's objects as the page tree's walk reads them, and its form's
+/// kind (`form_kind`): one hop a resolution (`LazyPdf::get`, which keeps
+/// what it reads), so the walk follows a chain of references only as far as
+/// PDFium does. An object that isn't there is none, and one that doesn't
+/// read is the file's damage ([`Why::Damaged`]), which the walk takes for
+/// one that isn't there; but a cap broken ([`Why::Capped`]) or an object
+/// that doesn't decrypt ([`Why::Locked`]) fails the walk, and the reader's
+/// own error is kept in `failed`, for the open to give as it gives it from
+/// any other read. One hop never meets a cycle of references.
 #[derive(Clone, Copy)]
-struct OneHop<'a> {
-    pdf: &'a LazyPdf,
-    failed: &'a RefCell<Option<Error>>,
+pub(super) struct OneHop<'a> {
+    pub(super) pdf: &'a LazyPdf,
+    pub(super) failed: &'a RefCell<Option<Error>>,
 }
 
 impl<'a> Resolve<'a> for OneHop<'a> {

@@ -128,21 +128,6 @@ pub struct EngineChar {
 /// [`PdfiumEngine::page_chars`](pdfium::PdfiumEngine::page_chars)).
 pub type PageCharList = Vec<EngineChar>;
 
-/// What kind of form a document has, as PDFium tells (M10 proposal 19).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FormType {
-    /// No `/AcroForm`.
-    #[default]
-    None,
-    /// An AcroForm with no XFA.
-    AcroForm,
-    /// XFA beside the AcroForm (a hybrid form, or a static XFA one).
-    XfaForeground,
-    /// XFA that is the form: `/NeedsRendering`. The pages are a
-    /// placeholder.
-    XfaFull,
-}
-
 /// Whether `err`, anywhere in its chain, is an engine that didn't open
 /// for want of a password (the PDF family's [`BackendError::Locked`]):
 /// the file needs one, and none was given or the one given is wrong. A
@@ -192,6 +177,7 @@ impl std::error::Error for NotOpened {}
 
 pub mod pdfium {
     use super::*;
+    use sheaf_doc::pdf::forms::FormKind;
     use sheaf_doc::pdf::render::pdfium::pdfium_render::prelude::*;
     use sheaf_doc::pdf::render::pdfium::{PdfiumBackend, PdfiumDoc};
     use sheaf_doc::pdf::render::raster::{self, MAX_PIXELS, RenderOpts, Viewport};
@@ -434,14 +420,15 @@ pub mod pdfium {
             self.doc.page_count() as u32
         }
 
-        /// The document's form, as PDFium classes it.
-        pub fn form_type(&self) -> FormType {
+        /// The document's kind of form, as PDFium classes it: for tests,
+        /// beside the kind sheaf reads (`Source::form_kind`).
+        pub fn form_type(&self) -> FormKind {
             let _pdfium = self.backend.lock();
             match self.document().form().map(|f| f.form_type()) {
-                Some(PdfFormType::Acrobat) => FormType::AcroForm,
-                Some(PdfFormType::XfaForeground) => FormType::XfaForeground,
-                Some(PdfFormType::XfaFull) => FormType::XfaFull,
-                Some(PdfFormType::None) | None => FormType::None,
+                Some(PdfFormType::Acrobat) => FormKind::AcroForm,
+                Some(PdfFormType::XfaForeground) => FormKind::XfaForeground,
+                Some(PdfFormType::XfaFull) => FormKind::XfaFull,
+                Some(PdfFormType::None) | None => FormKind::None,
             }
         }
 

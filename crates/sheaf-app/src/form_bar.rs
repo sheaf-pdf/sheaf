@@ -3,16 +3,16 @@
 //! form (proposal 19). sheaf shows such a file's own pages, as PDFium
 //! draws them, and page tools still work; it can't fill it.
 //!
-//! The bar shows as soon as the file's engine has opened when PDFium says
-//! the XFA is the form (`/NeedsRendering`), and from the field model's
-//! class once it's read, which also catches a static XFA form with no
-//! AcroForm fields.
+//! The bar shows as soon as the file is open when its kind of form is XFA
+//! alone (`/NeedsRendering`, read as PDFium reads it), and from the field
+//! model's class once it's read, which also catches a static XFA form with
+//! no AcroForm fields.
 
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use sheaf_doc::forms::{FormClass, FormFacts};
-use sheaf_render::FormType;
+use sheaf_doc::pdf::forms::FormKind;
 use sheaf_ui::button::Button;
 use sheaf_ui::theme;
 
@@ -31,9 +31,9 @@ pub(crate) struct Forms {
     /// The primary file's, once read. Inserted files' are their sources'
     /// (`Source::form`).
     pub(crate) primary: Option<Arc<FormFacts>>,
-    /// The primary file's form as PDFium classes it, once its base engine
-    /// has opened and said (`DocView::ask_form_type`).
-    pub(crate) form_type: FormType,
+    /// The primary file's kind of form, read as the file opened
+    /// (`Source::form_kind`).
+    pub(crate) kind: FormKind,
     /// The bar was dismissed, for this window's session.
     pub(crate) bar_dismissed: bool,
     /// The user agreed to a save removing an XFA copy that holds values
@@ -42,11 +42,11 @@ pub(crate) struct Forms {
 }
 
 /// What the bar says, if anything: from the primary file's form when it's
-/// been read, from PDFium's form type before.
-pub(crate) fn bar_message(facts: Option<&FormFacts>, form_type: FormType) -> Option<&'static str> {
+/// been read, from the file's `kind` of form before.
+pub(crate) fn bar_message(facts: Option<&FormFacts>, kind: FormKind) -> Option<&'static str> {
     let xfa_only = match facts {
         Some(f) => f.class == FormClass::XfaOnly,
-        None => form_type == FormType::XfaFull,
+        None => kind == FormKind::XfaFull,
     };
     if xfa_only {
         return Some(XFA_ONLY);
@@ -72,7 +72,7 @@ impl Doc {
         if self.forms.bar_dismissed {
             return None;
         }
-        bar_message(self.forms.primary.as_deref(), self.forms.form_type)
+        bar_message(self.forms.primary.as_deref(), self.forms.kind)
     }
 }
 
@@ -122,27 +122,27 @@ mod tests {
         let mut only = every_kind();
         only.xfa_only();
         let facts = sheaf_doc::forms::read(&only.source()).facts;
-        assert_eq!(bar_message(Some(&facts), FormType::XfaFull), Some(XFA_ONLY));
-        // Static XFA with no AcroForm fields: PDFium calls it foreground,
+        assert_eq!(bar_message(Some(&facts), FormKind::XfaFull), Some(XFA_ONLY));
+        // Static XFA with no AcroForm fields: its kind is XFA beside one,
         // and the field model knows better.
         let mut stat = every_kind();
         stat.xfa();
         stat.set_fields(&[]);
         let facts = sheaf_doc::forms::read(&stat.source()).facts;
         assert_eq!(
-            bar_message(Some(&facts), FormType::XfaForeground),
+            bar_message(Some(&facts), FormKind::XfaForeground),
             Some(XFA_ONLY)
         );
-        // Before the field model is read, PDFium's form type stands in.
-        assert_eq!(bar_message(None, FormType::XfaFull), Some(XFA_ONLY));
-        assert_eq!(bar_message(None, FormType::XfaForeground), None);
+        // Before the field model is read, the file's kind stands in.
+        assert_eq!(bar_message(None, FormKind::XfaFull), Some(XFA_ONLY));
+        assert_eq!(bar_message(None, FormKind::XfaForeground), None);
         // Hybrid and plain forms are filled, with no bar.
         let mut hybrid = every_kind();
         hybrid.xfa();
         let facts = sheaf_doc::forms::read(&hybrid.source()).facts;
-        assert_eq!(bar_message(Some(&facts), FormType::XfaForeground), None);
+        assert_eq!(bar_message(Some(&facts), FormKind::XfaForeground), None);
         let facts = sheaf_doc::forms::read(&every_kind().source()).facts;
-        assert_eq!(bar_message(Some(&facts), FormType::AcroForm), None);
+        assert_eq!(bar_message(Some(&facts), FormKind::AcroForm), None);
         assert_eq!(damaged_notice(&facts), None);
     }
 
@@ -157,13 +157,13 @@ mod tests {
         let facts = sheaf_doc::forms::read(&f.source()).facts;
         assert_eq!(facts.xfa_values, 1);
         assert_eq!(
-            bar_message(Some(&facts), FormType::XfaForeground),
+            bar_message(Some(&facts), FormKind::XfaForeground),
             Some(XFA_VALUES)
         );
         // Filled in both: no bar.
         f.fill(name, "Ann");
         let facts = sheaf_doc::forms::read(&f.source()).facts;
-        assert_eq!(bar_message(Some(&facts), FormType::XfaForeground), None);
+        assert_eq!(bar_message(Some(&facts), FormKind::XfaForeground), None);
     }
 
     #[test]
@@ -184,6 +184,6 @@ mod tests {
             damaged_notice(&facts).as_deref(),
             Some("This form can't be filled: the field tree is more than 32 deep")
         );
-        assert_eq!(bar_message(Some(&facts), FormType::XfaForeground), None);
+        assert_eq!(bar_message(Some(&facts), FormKind::XfaForeground), None);
     }
 }

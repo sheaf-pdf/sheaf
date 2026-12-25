@@ -1,7 +1,8 @@
 //! A form opens into the document model as the app opens it (M10 slice
 //! 2): its fields, and their widgets on the pages. A damaged field tree
 //! opens with no fields, and the file still opens. PDFium's form type
-//! agrees with the class sheaf reads. A hybrid-reference file opens and
+//! agrees with the class sheaf reads, and is the kind a source reads as it
+//! opens (M18 slice 27). A hybrid-reference file opens and
 //! saves as its newest revision, a Rewrite of it as a file whose
 //! cross-references are a stream alone, packed into object streams.
 //!
@@ -16,12 +17,12 @@ use std::path::{Path, PathBuf};
 use sheaf_doc::forms::FormClass;
 use sheaf_doc::forms::fixture::{Form, every_kind, hybrid_reference, hybrid_update, row};
 use sheaf_doc::materialize::{How, StrategyKind};
-use sheaf_doc::pdf::{Object, XrefKind, dictionary, literal};
+use sheaf_doc::pdf::forms::FormKind;
+use sheaf_doc::pdf::{Object, ObjectId, XrefKind, dictionary, literal};
 use sheaf_doc::serialize::fixture::object_streams_of;
 use sheaf_doc::tx::fixture::rotate;
 use sheaf_doc::{Document, Store};
 use sheaf_edit::Turn;
-use sheaf_render::FormType;
 use sheaf_render::pdfium::PdfiumEngine;
 
 fn scratch(name: &str) -> PathBuf {
@@ -46,6 +47,15 @@ fn open(path: &Path) -> Document {
 fn facts_of(path: &Path) -> sheaf_doc::open::Facts {
     let (info, _) = Store::new().read_file(path, None).unwrap();
     sheaf_doc::open::finish(&info, &sheaf_ops::NoProgress)
+}
+
+/// `path`'s kind of form as its source reads it, which is what PDFium
+/// says it is.
+fn kind_of(path: &Path) -> FormKind {
+    let (src, _) = Store::new().read_file(path, None).unwrap();
+    let engine = PdfiumEngine::open_bytes(src.bytes().clone(), None).unwrap();
+    assert_eq!(src.form_kind(), engine.form_type(), "{}", path.display());
+    src.form_kind()
 }
 
 /// A field tree that loops: `a`'s kid is `b`, whose kid is `a`.
@@ -90,6 +100,72 @@ fn deep() -> Form {
     f
 }
 
+/// A source's kind of form is PDFium's where the file's own rules would
+/// say otherwise: an `/XFA` that is `null` or names no object counts, a
+/// `/NeedsRendering` behind a reference doesn't, and an `/AcroForm` behind
+/// more references than PDFium follows is none.
+#[test]
+fn a_form_s_kind_is_pdfium_s_on_a_damaged_catalog() {
+    let dir = scratch("kind");
+    let with = |change: &dyn Fn(&mut Form)| {
+        let mut f = every_kind();
+        change(&mut f);
+        f
+    };
+    // The form behind `n` references.
+    let chained = |f: &mut Form, n: usize| {
+        let mut at = f.acroform;
+        for _ in 1..n {
+            at = f.pdf.add_object(Object::from(at));
+        }
+        f.dict(f.catalog).set("AcroForm", at);
+    };
+    for (name, mut form, kind) in [
+        (
+            "null-xfa.pdf",
+            with(&|f| f.dict(f.acroform).set("XFA", Object::null())),
+            FormKind::XfaForeground,
+        ),
+        (
+            "dangling-xfa.pdf",
+            with(&|f| f.dict(f.acroform).set("XFA", ObjectId::new(9000, 0))),
+            FormKind::XfaForeground,
+        ),
+        (
+            "rendering-by-reference.pdf",
+            with(&|f| {
+                f.xfa();
+                let yes = f.pdf.add_object(Object::from(true));
+                f.dict(f.catalog).set("NeedsRendering", yes);
+            }),
+            FormKind::XfaForeground,
+        ),
+        (
+            "rendering-alone.pdf",
+            with(&|f| f.dict(f.catalog).set("NeedsRendering", true)),
+            FormKind::AcroForm,
+        ),
+        (
+            "two-references.pdf",
+            with(&|f| chained(f, 2)),
+            FormKind::AcroForm,
+        ),
+        (
+            "three-references.pdf",
+            with(&|f| chained(f, 3)),
+            FormKind::None,
+        ),
+        (
+            "no-dictionary.pdf",
+            with(&|f| f.dict(f.catalog).set("AcroForm", 7)),
+            FormKind::None,
+        ),
+    ] {
+        assert_eq!(kind_of(&write(&dir, name, &mut form)), kind, "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn forms_open_into_the_model() {
     let dir = scratch("open");
@@ -105,8 +181,7 @@ fn forms_open_into_the_model() {
     assert_eq!(on_page, [6, 4]);
     let facts = facts_of(&path);
     assert_eq!(facts.form.facts.class, FormClass::AcroForm);
-    let engine = PdfiumEngine::open_bytes(sheaf_util::read_file(&path).unwrap(), None).unwrap();
-    assert_eq!(engine.form_type(), FormType::AcroForm);
+    assert_eq!(kind_of(&path), FormKind::AcroForm);
 
     // PDFium tells hybrid and XFA-only forms apart as sheaf does.
     let mut hybrid = every_kind();
@@ -115,21 +190,20 @@ fn forms_open_into_the_model() {
     only.xfa_only();
     let mut none = Form::new(1);
     none.dict(none.catalog).remove(b"AcroForm");
-    for (name, form, class, form_type) in [
+    for (name, form, class, kind) in [
         (
             "hybrid.pdf",
             hybrid,
             FormClass::Hybrid,
-            FormType::XfaForeground,
+            FormKind::XfaForeground,
         ),
-        ("xfa-only.pdf", only, FormClass::XfaOnly, FormType::XfaFull),
-        ("none.pdf", none, FormClass::None, FormType::None),
+        ("xfa-only.pdf", only, FormClass::XfaOnly, FormKind::XfaFull),
+        ("none.pdf", none, FormClass::None, FormKind::None),
     ] {
         let path = write(&dir, name, &mut { form });
         let facts = facts_of(&path);
         assert_eq!(facts.form.facts.class, class, "{name}");
-        let engine = PdfiumEngine::open_bytes(sheaf_util::read_file(&path).unwrap(), None).unwrap();
-        assert_eq!(engine.form_type(), form_type, "{name}");
+        assert_eq!(kind_of(&path), kind, "{name}");
     }
 
     // A damaged tree: the file opens, with no fields to fill.

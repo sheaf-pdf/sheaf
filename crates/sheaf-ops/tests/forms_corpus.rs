@@ -2,8 +2,9 @@
 //! slice 1). What it finds is the baseline later slices compare with:
 //! printed here (`--nocapture`), and recorded in slice 1's notes
 //! (`plan/complete/m10-forms/s01-forms-corpus-form-check.md`). And every
-//! form reads as its manifest row says (slice 2). Skips
-//! when there's no corpus (see `sheaf_doc::forms::corpus`).
+//! form reads as its manifest row says (slice 2). The kind of form a
+//! source reads as it opens is PDFium's for every one (M18 slice 27).
+//! Skips when there's no corpus (see `sheaf_doc::forms::corpus`).
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
@@ -13,7 +14,7 @@ use std::sync::Mutex;
 use sheaf_doc::Store;
 use sheaf_doc::forms::corpus::{Corpus, Entry};
 use sheaf_doc::forms::{FieldKind, FormFacts, Report, check};
-use sheaf_render::FormType;
+use sheaf_doc::pdf::forms::FormKind;
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
 
@@ -21,7 +22,9 @@ use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
 struct Outcome {
     entry: Entry,
     /// Its pages and its kind of form, as PDFium opened it.
-    opened: Result<(u32, FormType), String>,
+    opened: Result<(u32, FormKind), String>,
+    /// Its kind of form, as its source read it when it opened.
+    kind: Result<FormKind, String>,
     /// The check, and the form as the field model reads it.
     checked: Result<(Report, FormFacts), String>,
 }
@@ -31,7 +34,7 @@ struct Outcome {
 /// holds one lock across every use of it (slice 1's note in
 /// `plan/complete/m10-forms/s01-forms-corpus-form-check.md`), so more
 /// threads wouldn't open files faster.
-fn open(bytes: &[u8], draw: bool) -> Result<(u32, FormType), String> {
+fn open(bytes: &[u8], draw: bool) -> Result<(u32, FormKind), String> {
     let engine = PdfiumEngine::open_bytes(bytes.into(), None);
     engine
         .and_then(|e| {
@@ -65,15 +68,19 @@ fn every_form_opens_and_is_checked() {
                         break;
                     };
                     let path = corpus.path(entry);
+                    let source = Store::new().read_file(&path, None);
+                    let kind = (source.as_ref())
+                        .map(|(src, _)| src.form_kind())
+                        .map_err(|e| format!("{e:#}"));
                     let result = std::fs::read(&path)
                         .map_err(anyhow::Error::from)
                         .and_then(|bytes| {
                             let report = check(&bytes, None)?;
-                            let (info, _) = Store::new().read_file(&path, None)?;
-                            Ok((report, sheaf_doc::forms::read(&info).facts))
+                            let (src, _) = source?;
+                            Ok((report, sheaf_doc::forms::read(&src).facts))
                         })
                         .map_err(|e| format!("{e:#}"));
-                    checked.lock().unwrap().insert(i, result);
+                    checked.lock().unwrap().insert(i, (kind, result));
                 }
             });
         }
@@ -89,9 +96,10 @@ fn every_form_opens_and_is_checked() {
         .into_iter()
         .zip(opened)
         .zip(checked.into_inner().unwrap().into_values())
-        .map(|((entry, opened), checked)| Outcome {
+        .map(|((entry, opened), (kind, checked))| Outcome {
             entry,
             opened,
+            kind,
             checked,
         })
         .collect();
@@ -101,6 +109,10 @@ fn every_form_opens_and_is_checked() {
     let mut pages_differ = Vec::new();
     let mut unchecked = Vec::new();
     let mut xfa_differs = Vec::new();
+    let mut kinds_read: BTreeMap<String, usize> = BTreeMap::new();
+    let mut kind_differs = Vec::new();
+    let mut kind_unread = Vec::new();
+    let mut refused = Vec::new();
     let mut clean = 0;
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for o in &outcomes {
@@ -113,16 +125,28 @@ fn every_form_opens_and_is_checked() {
             }
             Ok(_) => {}
         }
+        // The kind of form its source read is PDFium's.
+        match (&o.opened, &o.kind) {
+            (Ok((_, pdfium)), Ok(kind)) => {
+                *kinds_read.entry(format!("{kind:?}")).or_default() += 1;
+                if kind != pdfium {
+                    kind_differs.push(format!("{}: {kind:?}, not {pdfium:?}", o.entry.path));
+                }
+            }
+            (Ok(_), Err(e)) => kind_unread.push(format!("{}: {e}", o.entry.path)),
+            (Err(_), Ok(kind)) => refused.push(format!("{}: {kind:?}", o.entry.path)),
+            (Err(_), Err(_)) => {}
+        }
         // PDFium's form type says what the field model's reading does of
         // XFA.
         if let (Ok((_, form_type)), Ok((_, facts))) = (&o.opened, &o.checked) {
             let xfa = match (facts.xfa, facts.dynamic) {
-                (true, true) => FormType::XfaFull,
-                (true, false) => FormType::XfaForeground,
-                (false, _) => FormType::None,
+                (true, true) => FormKind::XfaFull,
+                (true, false) => FormKind::XfaForeground,
+                (false, _) => FormKind::None,
             };
             let pdfium = match form_type {
-                FormType::AcroForm => FormType::None,
+                FormKind::AcroForm => FormKind::None,
                 t => *t,
             };
             if xfa != pdfium {
@@ -151,6 +175,8 @@ fn every_form_opens_and_is_checked() {
     for (kind, n) in &kinds {
         eprintln!("  {n} with {kind}");
     }
+    eprintln!("the kind of form, read by both: {kinds_read:?}");
+    eprintln!("the kind of form, of a file PDFium refuses: {refused:?}");
     for o in outcomes
         .iter()
         .filter(|o| !o.entry.path.contains("/safedocs/"))
@@ -178,6 +204,16 @@ fn every_form_opens_and_is_checked() {
         pages_differ.is_empty(),
         "page counts differ from the manifest:\n{}",
         pages_differ.join("\n")
+    );
+    assert!(
+        kind_unread.is_empty(),
+        "opened by PDFium alone:\n{}",
+        kind_unread.join("\n")
+    );
+    assert!(
+        kind_differs.is_empty(),
+        "the kind of form isn't PDFium's:\n{}",
+        kind_differs.join("\n")
     );
     assert!(
         xfa_differs.is_empty(),
