@@ -38,6 +38,13 @@ view:other	458	754	162	18
 view:upright	0	4	0	0
 text:pdfium	0	0	0	0
 text:family	5	0	0	0
+ocr:pdfium	0	0	0	0
+ocr:family	5	0	0	0
+says:content-pdfium	0	0	0	0
+says:content-family	5	0	0	0
+says:blank-pdfium	0	0	0	0
+says:blank-family	0	0	0	0
+rect:other	0	0	0	0
 ink	53350841	41228678	4865133	1581934
 space:pdfium-drawn	0	0	0	0
 space:pdfium-generated	20	17	216	0

@@ -96,15 +96,19 @@ static INTENTIONAL: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// What a page's text says about it.
-#[derive(Debug, PartialEq)]
-enum Says {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Says {
     /// No real text: the pixels decide.
     Nothing,
     IntentionallyBlank,
     Content,
 }
 
-fn text_says(text: &str) -> Says {
+/// What `text`, a page's as [`PageChars::text`](sheaf_doc::PageChars::text)
+/// reads it, says of whether the page is blank: [`find`]'s first question
+/// of a page, before its pixels. Public for the corpus tier that holds it
+/// the same whichever engine read the text (`just tier-text`).
+pub fn text_says(text: &str) -> Says {
     let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
     if letters(text) < 3 {
         return Says::Nothing;

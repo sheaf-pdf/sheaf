@@ -108,9 +108,12 @@ lists them):
   files.
 - `just tier-text` reads the text of every page the content interpreter's
   tiers read from the PDF family and from PDFium, and classes each page by
-  how the two differ: every class's count, and those of the spaces, line
-  breaks, characters, boxes and turns only one of them has, is held
-  exactly, by set, in `crates/sheaf-render/tests/text_corpus_held.tsv`
+  how the two differ: every class's count, those of the spaces, line
+  breaks, characters, boxes and turns only one of them has, and those of
+  the pages the product decides otherwise by one's text than by the
+  other's (whether a page has text, OCR's check of it, what Find Blank
+  Pages takes it to say, each asked of the product's own code), is held
+  exactly, by set, in `crates/sheaf-ops/tests/text_corpus_held.tsv`
   (`SHEAF_TEXT_WRITE_HELD=1` writes it from a whole run). It's in
   `just premerge`. `SHEAF_TEXT_DUMP=<an absolute path>` also writes a line
   a page, and `SHEAF_TEXT_ONLY=<corpus paths, comma-separated>` narrows it

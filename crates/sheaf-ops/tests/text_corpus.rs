@@ -57,10 +57,23 @@
 //! the same words, or `view:other`; and `view:upright`, pages that read
 //! upright another way.
 //!
-//! And what sheaf decides by, over every page, one an engine doesn't read
-//! having no text of it: `text:pdfium` and `text:family`, pages with text
-//! by one alone ([`PageChars::text_len`], which OCR's check and blank
-//! detection turn on).
+//! And what the product decides by a page's text, over every page, one an
+//! engine doesn't read having no text of it, each asked of the product's
+//! own code and counted where the two answer otherwise:
+//!
+//! - `text:pdfium`, `text:family`: pages with any text at all
+//!   ([`PageChars::text_len`] over 0) by one alone;
+//! - `ocr:pdfium`, `ocr:family`: pages OCR passes over as having text
+//!   already (`sheaf_ocr::job::HAS_TEXT_MIN_CHARS` of them) by one alone;
+//! - `says:content-pdfium`, `says:content-family`: pages Find Blank Pages
+//!   takes for content by their text (`sheaf_ops::blank::text_says`) by
+//!   one alone; `says:blank-pdfium`, `says:blank-family`: pages that say
+//!   they're left blank, alike.
+//!
+//! And of the family's text alone, over every page it reads: `rect:other`,
+//! pages whose text in a rectangle that holds every character
+//! (`TextPage::text_in_rect`, an export's text of what a page shows)
+//! isn't the page's text.
 //!
 //! `files` and `pages` are what's read, and `file:` lines what doesn't
 //! open: `file:pdfium` in PDFium alone (the family's table is sheaf's own,
@@ -108,9 +121,11 @@ use std::time::Instant;
 use sheaf_doc::content::interp::GfxError;
 use sheaf_doc::content::{ContentFault, PageTextError};
 use sheaf_doc::forms::corpus::Corpus;
-use sheaf_doc::pdf::gfx::TextPage;
+use sheaf_doc::pdf::gfx::{Rect, TextPage};
 use sheaf_doc::store::{BlobKind, Store};
 use sheaf_doc::{Box2, PageChars};
+use sheaf_ocr::job::HAS_TEXT_MIN_CHARS;
+use sheaf_ops::blank::{Says, text_says};
 use sheaf_render::PageIndex;
 use sheaf_render::pdfium::PdfiumEngine;
 
@@ -172,6 +187,13 @@ const COUNTS: &[&str] = &[
     "view:upright",
     "text:pdfium",
     "text:family",
+    "ocr:pdfium",
+    "ocr:family",
+    "says:content-pdfium",
+    "says:content-family",
+    "says:blank-pdfium",
+    "says:blank-family",
+    "rect:other",
     "ink",
     "space:pdfium-drawn",
     "space:pdfium-generated",
@@ -297,13 +319,50 @@ struct Side {
     chars: Vec<Ch>,
     /// What sheaf makes of it.
     page: PageChars,
+    /// Whether its text in a rectangle that holds all of it is its text:
+    /// the family's to answer.
+    whole: bool,
+}
+
+/// What the product decides of a page by its text alone, as its own code
+/// decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Decided {
+    /// It has text at all.
+    text: bool,
+    /// OCR passes over it, as a page that has text already.
+    ocr: bool,
+    /// What Find Blank Pages takes its text to say.
+    says: Says,
+}
+
+impl Decided {
+    /// Of a page with no text, as one that isn't read is.
+    const NOTHING: Decided = Decided {
+        text: false,
+        ocr: false,
+        says: Says::Nothing,
+    };
 }
 
 impl Side {
     /// From PDFium's characters.
     fn pdfium(chars: Vec<Ch>) -> Side {
         let page = PageChars::from_engine(chars.iter().map(|c| (c.ch, c.rect, c.angle)));
-        Side { chars, page }
+        let whole = true;
+        Side { chars, page, whole }
+    }
+
+    /// What the product decides of it: OCR's check of its characters, as
+    /// `Views` counts them for it, and Find Blank Pages' of its text, as
+    /// `blank::find` reads it.
+    fn decided(&self) -> Decided {
+        let len = self.page.text_len();
+        Decided {
+            text: len > 0,
+            ocr: len >= HAS_TEXT_MIN_CHARS,
+            says: text_says(&self.page.text(0, self.page.len())),
+        }
     }
 
     /// From the family's text page.
@@ -327,7 +386,9 @@ impl Side {
             })
             .collect();
         let page = PageChars::from_text_page(text);
-        Side { chars, page }
+        let everywhere = Rect::new(f32::MIN, f32::MIN, f32::MAX, f32::MAX);
+        let whole = text.text_in_rect(everywhere) == text.text();
+        Side { chars, page, whole }
     }
 
     /// Its text as the engine lays it out.
@@ -455,11 +516,31 @@ fn compare(theirs: Option<&Side>, ours: Result<&Side, &'static str>) -> Page {
     let mut counts = Counts::new();
     let mut more = [BTreeMap::new(), BTreeMap::new()];
     add(&mut counts, "pages", 1);
-    let text = |side: Option<&Side>| side.is_some_and(|s| s.page.text_len() > 0);
-    match (text(theirs), text(ours.ok())) {
-        (true, false) => add(&mut counts, "text:pdfium", 1),
-        (false, true) => add(&mut counts, "text:family", 1),
-        _ => {}
+    let decided = |side: Option<&Side>| side.map_or(Decided::NOTHING, Side::decided);
+    let (pdfium, family) = (decided(theirs), decided(ours.ok()));
+    let asked = [
+        (pdfium.text, family.text, ["text:pdfium", "text:family"]),
+        (pdfium.ocr, family.ocr, ["ocr:pdfium", "ocr:family"]),
+        (
+            pdfium.says == Says::Content,
+            family.says == Says::Content,
+            ["says:content-pdfium", "says:content-family"],
+        ),
+        (
+            pdfium.says == Says::IntentionallyBlank,
+            family.says == Says::IntentionallyBlank,
+            ["says:blank-pdfium", "says:blank-family"],
+        ),
+    ];
+    for (pdfium, family, [by_pdfium, by_family]) in asked {
+        match (pdfium, family) {
+            (true, false) => add(&mut counts, by_pdfium, 1),
+            (false, true) => add(&mut counts, by_family, 1),
+            _ => {}
+        }
+    }
+    if ours.is_ok_and(|ours| !ours.whole) {
+        add(&mut counts, "rect:other", 1);
     }
     let class = match (theirs, ours) {
         (None, _) => Class::PdfiumUnread,
@@ -1126,6 +1207,58 @@ fn a_page_is_in_the_first_class_that_fits() {
         compare(None, Err("unread:stream")).class,
         Class::PdfiumUnread
     );
+}
+
+/// What the product decides by a page's text is asked of its own code,
+/// and counted where the two texts have it decide otherwise: a page of 19
+/// characters by one and 21 by the other has text by both, and OCR passes
+/// over it by one alone; Find Blank Pages takes two letters for nothing and
+/// three for content, and a page that says it's left blank for that.
+#[test]
+fn what_the_product_decides_otherwise_is_counted() {
+    let decided = |theirs: &str, ours: &str| -> Vec<(&'static str, u64)> {
+        let page = compare(Some(&side(theirs, true)), Ok(&side(ours, true)));
+        let kinds = ["text:", "ocr:", "says:", "rect:"];
+        (counted(&page).into_iter())
+            .filter(|(name, _)| kinds.iter().any(|kind| name.starts_with(kind)))
+            .collect()
+    };
+    let (short, long) = ("0123456789 012345678", "0123456789 01234567890");
+    let of = |text: &str| side(text, true).page.text_len();
+    assert_eq!((of(short), of(long)), (19, 21));
+    assert_eq!(HAS_TEXT_MIN_CHARS, 20);
+    assert_eq!(decided(long, short), [("ocr:pdfium", 1)]);
+    assert_eq!(decided(short, long), [("ocr:family", 1)]);
+    assert_eq!(decided(long, long), []);
+    assert_eq!(decided("ab", "abc"), [("says:content-family", 1)]);
+    assert_eq!(decided("abc", "ab"), [("says:content-pdfium", 1)]);
+    let (blank, not) = (
+        "this page intentionally left blank",
+        "this page was left quite empty",
+    );
+    assert_eq!(
+        decided(blank, not),
+        [("says:blank-pdfium", 1), ("says:content-family", 1)]
+    );
+    assert_eq!(
+        decided(not, blank),
+        [("says:blank-family", 1), ("says:content-pdfium", 1)]
+    );
+    assert_eq!(
+        decided("abc", ""),
+        [("says:content-pdfium", 1), ("text:pdfium", 1)]
+    );
+    // A page an engine doesn't read has no text of it.
+    let read = side(long, true);
+    let by_family = counted(&compare(None, Ok(&read)));
+    assert!(by_family.contains(&("ocr:family", 1)), "{by_family:?}");
+    assert!(by_family.contains(&("says:content-family", 1)));
+    // The family's text in a rectangle that holds it all, where it isn't
+    // its text.
+    let mut cut = side("abc", true);
+    cut.whole = false;
+    let other = counted(&compare(Some(&side("abc", true)), Ok(&cut)));
+    assert!(other.contains(&("rect:other", 1)), "{other:?}");
 }
 
 #[test]

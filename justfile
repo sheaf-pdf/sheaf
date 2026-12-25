@@ -510,8 +510,10 @@ tier-interp:
 # Every page's text from the PDF family beside PDFium's, over the files
 # tier-interp reads (M18 slice 27): each page classed by how the two
 # differ, and the spaces, breaks, characters, boxes and turns only one has,
-# what sheaf makes of each, and the pages with text by one alone, counted,
-# every count held exactly by set (tests/text_corpus_held.tsv;
+# what sheaf makes of each, and the pages the product decides otherwise by
+# one's text than by the other's (any text, OCR's check of a page that has
+# text, Find Blank Pages' reading of it), counted,
+# every count held exactly by set (sheaf-ops' tests/text_corpus_held.tsv;
 # SHEAF_TEXT_WRITE_HELD=1 writes it from a whole run). PDFium reads on one
 # thread, the files in order, so two runs count the same.
 # SHEAF_TEXT_DUMP=<an absolute path> also writes a line a page there, to
@@ -522,7 +524,7 @@ tier-interp:
 [doc("Every page's text from the PDF family beside PDFium's, each difference classed and held (SHEAF_TEXT_ONLY narrows it, SHEAF_TEXT_DUMP writes a line a page)")]
 [group('corpus')]
 tier-text:
-    scripts/test-capped.sh cargo test -p sheaf-render --release --test text_corpus -- --ignored --nocapture --exact every_page_s_text_beside_pdfium_s
+    scripts/test-capped.sh cargo test -p sheaf-ops --release --test text_corpus -- --ignored --nocapture --exact every_page_s_text_beside_pdfium_s
 
 # The pages whose text got worse between two of tier-text's dumps, a line
 # each on standard output (nothing else is): a worse class, words as sheaf
@@ -533,7 +535,7 @@ tier-text:
 text-compare a b:
     #!/usr/bin/env bash
     set -euo pipefail
-    SHEAF_TEXT_COMPARE="{{ absolute_path(a) }},{{ absolute_path(b) }}" scripts/test-capped.sh cargo test -p sheaf-render --release --test text_corpus -- --ignored --nocapture --exact text_compare | sed -n 's/^worse\t//p'
+    SHEAF_TEXT_COMPARE="{{ absolute_path(a) }},{{ absolute_path(b) }}" scripts/test-capped.sh cargo test -p sheaf-ops --release --test text_corpus -- --ignored --nocapture --exact text_compare | sed -n 's/^worse\t//p'
 
 # What every page of the files tier-interp reads shows, a line a page (its
 # glyphs counted, a checksum of each glyph's code, text and box, and one
