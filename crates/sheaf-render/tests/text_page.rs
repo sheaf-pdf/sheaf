@@ -12,7 +12,8 @@
 //! - [`GUESSED`]: lines in a standard 14 font no program or descriptor
 //!   gives the heights of. The family takes Adobe's, PDFium those of the
 //!   face it draws in, the system's where it has one, each taller. Their
-//!   boxes are held along the line, and to lie within PDFium's across it.
+//!   boxes are held along the line, but for ink the system's face draws
+//!   past its advance ([`INK_PAST`]), and to lie within PDFium's across it.
 //! - [`pdfium_s_boxes_break_lines_the_family_reads_whole`]: two pages read
 //!   otherwise altogether.
 //!
@@ -38,6 +39,19 @@ use sheaf_render::pdfium::PdfiumEngine;
 
 /// How far apart, in points, a side of a character's box may be.
 const NEAR: f32 = 1.0 / 16.0;
+
+/// How far past a character's advance PDFium's box of it may reach along a
+/// [`GUESSED`] line, in heights of that box. PDFium's box is the advance
+/// joined with the glyph's ink, the family's the advance alone. The faces
+/// PDFium is built with, which it draws the standard 14 in on a Linux with
+/// no Arial, keep their ink within it here; the system's, on Windows and
+/// macOS, needn't: Arial's `r` reaches 0.014 em past its own, its `f`
+/// 0.035, of a box 1.117 em high.
+const INK_PAST: f32 = if cfg!(target_os = "linux") {
+    0.0
+} else {
+    1.0 / 24.0
+};
 
 /// A line of a page both read, but not alike: the page, by its file and
 /// its number from 0, the line from 0, what the family reads and what
@@ -221,9 +235,14 @@ fn same(ours: Box2, theirs: Box2) -> (bool, bool) {
     )
 }
 
-/// Whether `ours` lies between `theirs`' sides across the line.
+/// Whether `ours`, on a [`GUESSED`] line, is `theirs` along it but for ink
+/// past it ([`INK_PAST`]), and lies between its sides across it.
 fn within(ours: Box2, theirs: Box2) -> bool {
-    ours.y >= theirs.y - NEAR && ours.bottom() <= theirs.bottom() + NEAR
+    let past = -NEAR..=theirs.h * INK_PAST + NEAR;
+    past.contains(&(ours.x - theirs.x))
+        && past.contains(&(theirs.right() - ours.right()))
+        && ours.y >= theirs.y - NEAR
+        && ours.bottom() <= theirs.bottom() + NEAR
 }
 
 /// What's wrong with page `page` of `name`: every difference that isn't
@@ -262,7 +281,7 @@ fn compare(name: &str, page: usize, ours: &PageChars, theirs: &PageChars) -> Vec
             // A held line's may be in another order.
             let found = left.iter().position(|&t| {
                 let (along, across) = same(b, t);
-                along && (across || (guessed && within(b, t)))
+                (along && across) || (guessed && within(b, t))
             });
             match found.filter(|&found| held.is_some() || found == 0) {
                 Some(found) => taller |= !same(b, left.remove(found)).1,

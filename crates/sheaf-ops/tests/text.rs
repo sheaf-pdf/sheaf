@@ -153,7 +153,8 @@ fn differ(ours: &PageChars, theirs: &PageChars) -> Option<String> {
 /// heights of, as these fixtures' and sheaf's own headers are: the family
 /// takes Adobe's, PDFium those of the face it draws in, each taller (M18
 /// slice 27, `sheaf-render/tests/text_page.rs`'s `GUESSED`). So each such
-/// character's box is PDFium's along the line, and lies within it across
+/// character's box is PDFium's along the line, but for ink the system's
+/// face draws past its advance ([`INK_PAST`]), and lies within it across
 /// ([`guessed`]); and that it isn't as tall as PDFium's is held too, of
 /// every one: what's held differs. The words `given`, each of which the
 /// page must have, are in a font that gives its heights (recognized text's,
@@ -203,17 +204,27 @@ fn differ_but_heights(ours: &PageChars, theirs: &PageChars, given: &[&str]) -> O
     None
 }
 
-/// Whether box `a` is `b` along a line that reads upright turned `by`, and
-/// within it across.
+/// How far past a character's advance PDFium's box of it may reach along
+/// the line, in heights of that box. PDFium's box is the advance joined
+/// with the glyph's ink, ours the advance alone. The faces PDFium is built
+/// with, which it draws the standard 14 in on a Linux with no Arial, keep
+/// their ink within it here; the system's, on Windows and macOS, needn't:
+/// Arial's `r` reaches 0.014 em past its own, its `f` 0.035, of a box
+/// 1.117 em high.
+const INK_PAST: f32 = if cfg!(target_os = "linux") {
+    0.0
+} else {
+    1.0 / 24.0
+};
+
+/// Whether box `a` is `b` along a line that reads upright turned `by`, but
+/// for ink past it ([`INK_PAST`]), and within it across.
 fn guessed(by: Rotation, a: Box2, b: Box2) -> bool {
     let up = Affine::upright(by);
     let (a, b) = (up.apply_box(a), up.apply_box(b));
-    let level = Box2 {
-        y: b.y,
-        h: b.h,
-        ..a
-    };
-    near(level, b) && inside(a, b, 1.0 / 16.0)
+    let by = 1.0 / 16.0;
+    let past = b.h * INK_PAST + by;
+    inside(a, b, by) && a.x - b.x <= past && b.right() - a.right() <= past
 }
 
 /// The first character of two pages as long as each other that differs, in
