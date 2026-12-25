@@ -23,6 +23,13 @@
 //!   in its group (Greg, 2026-10-20); a section refused over a base PDFium
 //!   reads fails.
 //!
+//! - **The text** (M18 slice 27), of each page the pixels are compared of:
+//!   read from its delta's objects, it's to the bit what the family reads
+//!   from the realization's bytes, opened with sheaf's own reader, as those
+//!   pages with their annotations left out, which a plugin's text is; and
+//!   the page left alone reads the same from its source and its delta
+//!   ([`common::read_apart`]).
+//!
 //! The field's value is a text field's (M10 slice 6): its widget's
 //! appearance is made anew, so its pages are realized, and drawn from the
 //! form the Rewrite writes too, its `/V` the model's as the Rewrite's is
@@ -309,6 +316,11 @@ struct Outcome {
     compared: usize,
     differing: Vec<String>,
     within: Vec<String>,
+    /// Pages whose text was read both ways, the characters it has, and
+    /// those that read otherwise, with how.
+    read: usize,
+    characters: usize,
+    apart: Vec<String>,
     /// Pages checked against the emission under each consumer's inputs
     /// (a page once for each), and those it disagrees on.
     checked: usize,
@@ -520,6 +532,13 @@ fn edit_and_check(d: &mut Document, tier: Tier, set: Set, out: &mut Outcome) -> 
         let (view, engine) = engine_of(&realizer, &st, page, &inputs)?;
         let ours = engine.render_appearances(PageIndex(view.index), WIDTH)?;
         let at = st.pos_of(page).expect("a page") as u32;
+        for inputs in [&inputs, &ViewInputs::plugin_text()] {
+            let (characters, apart) = common::read_apart(&realizer, &st, page, inputs)?;
+            out.read += 1;
+            out.characters += characters;
+            out.apart
+                .extend(apart.map(|how| format!("page {at}, its text {how}")));
+        }
         let theirs = render_appearances(&saved, password.as_deref(), PageIndex(at), WIDTH)?;
         out.compared += 1;
         let differ = match (ours.width, ours.height) == (theirs.width, theirs.height) {
@@ -562,7 +581,7 @@ fn the_predicate_agrees_on_every_scan() {
 
 /// Every file: its edited pages and one left alone render from their
 /// realizations as the Rewrite does, each within [`ANTI_ALIASING_PX`]
-/// pixels of it; a base PDFium refuses (4422502's) draws every page from
+/// pixels of it, and read as those realizations' bytes do; a base PDFium refuses (4422502's) draws every page from
 /// its group.
 #[test]
 #[ignore = "corpus tier: cargo test -p sheaf-ops --test realize_corpus -- --ignored --nocapture"]
@@ -603,8 +622,9 @@ fn run(tier: Tier, set: Set) {
         (Tier::Pixels, Set::Scans) => "realize_corpus pixels, scans",
     };
     // Per class: files, pages compared, differing past the allowance and
-    // within it, pages checked, disagreeing.
-    let mut classes: BTreeMap<&str, [usize; 6]> = BTreeMap::new();
+    // within it, pages checked, disagreeing, pages read both ways, their
+    // characters, and those read apart.
+    let mut classes: BTreeMap<&str, [usize; 9]> = BTreeMap::new();
     let mut picked: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut unopened, mut failed, mut standalone, mut refused) = (0, 0, 0, 0);
     let (mut fields, mut comments, mut recognized) = (0, 0, 0);
@@ -622,7 +642,7 @@ fn run(tier: Tier, set: Set) {
             failed += 1;
             problems.push(format!("{}: {e}", pick.path));
         }
-        for d in o.differing.iter().chain(&o.disagreeing) {
+        for d in (o.differing.iter()).chain(&o.disagreeing).chain(&o.apart) {
             problems.push(format!("{}: {d}", pick.path));
         }
         for w in &o.within {
@@ -641,6 +661,9 @@ fn run(tier: Tier, set: Set) {
             counts[3] += o.within.len();
             counts[4] += o.checked;
             counts[5] += o.disagreeing.len();
+            counts[6] += o.read;
+            counts[7] += o.characters;
+            counts[8] += o.apart.len();
         }
     }
     eprintln!("{name}: {} files picked: {picked:?}", picks.len());
@@ -653,17 +676,25 @@ fn run(tier: Tier, set: Set) {
          a text field's value changed in {fields} (its widget's appearance made anew, its pages \
          realized)"
     );
-    for (class, [files, compared, differing, within, checked, disagreeing]) in &classes {
+    for (class, counts) in &classes {
+        let [files, compared, differing, within, checked, disagreeing, ..] = counts;
+        let [.., read, characters, apart] = counts;
         match tier {
             Tier::Predicate => eprintln!(
                 "{name}: {class}: {files} files, the model disagrees on {disagreeing} of \
                  {checked} pages and inputs"
             ),
-            Tier::Pixels => eprintln!(
-                "{name}: {class}: {files} files, {} of {compared} pages differ, {within} of them \
-                 within the anti-aliasing allowance ({ANTI_ALIASING_PX} px)",
-                differing + within
-            ),
+            Tier::Pixels => {
+                eprintln!(
+                    "{name}: {class}: {files} files, {} of {compared} pages differ, {within} of \
+                     them within the anti-aliasing allowance ({ANTI_ALIASING_PX} px)",
+                    differing + within
+                );
+                eprintln!(
+                    "{name}: {class}: {apart} of {read} readings of a realized page's text, \
+                     {characters} characters, differ from its bytes'"
+                );
+            }
         }
     }
     eprintln!("{name}: {:.0} s", started.elapsed().as_secs_f64());

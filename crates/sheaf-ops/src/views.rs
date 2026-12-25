@@ -7,19 +7,19 @@
 //! what the inputs draw, and hands the pool a way to open the engine: a
 //! source's bytes, or the realizer's overlay of the state the page was
 //! viewed in; [`Views::draw`] draws a view the caller holds, by a job as
-//! its engine draws the page. A page's text is read from the same engine
-//! and page ([`Views::locate`]; [`crate::text`]), so the screen, the file
-//! and the text agree.
+//! its engine draws the page. A page's text is read from the objects the
+//! same realizer draws it with ([`crate::text`]), so the screen, the file
+//! and the text agree; it asks no engine.
 //!
 //! A source whose bytes PDFium refuses has no base engine: the pool tells
 //! the source when an engine over its bytes fails to open so (its base
 //! engine, its view patch, or a group's section over them;
 //! [`Source::refuse_base`](sheaf_doc::source::Source::refuse_base)), and
 //! from then on the realizer draws every page of it from its groups, files
-//! of their own. A render or a text read already asked of such an engine
-//! reads the page from its view found again, its group's (the request's
-//! fallback), so no consumer's render or text fails for it (Greg,
-//! 2026-10-20).
+//! of their own. A render already asked of such an engine draws the page
+//! from its view found again, its group's (the request's fallback), so no
+//! consumer's render fails for it (Greg, 2026-10-20). Text is the same
+//! before the refusal is known and after.
 //!
 //! [`ViewPages`] is a snapshot's pages as OCR reads them: each drawn, and
 //! its text read, with its content alone, in the background's budget.
@@ -30,7 +30,7 @@ use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use futures::executor::block_on;
 use sheaf_doc::realize::{EngineKey, PageView, Realizer, ViewInputs};
-use sheaf_doc::{DocState, PageId, Snapshot, Src};
+use sheaf_doc::{DocState, PageId, Snapshot, Src, TextOpts, TextService};
 use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{OcrPage, PageSource};
@@ -129,8 +129,8 @@ impl Views {
         }))
     }
 
-    /// Where page `page` of `st`, viewed under `inputs` as `view`, is read
-    /// from in `budget`, by renders and text alike: its engine (its
+    /// Where page `page` of `st`, viewed under `inputs` as `view`, is drawn
+    /// from in `budget`: its engine (its
     /// source's base engine, or the realizer's overlay of `st`, which the
     /// pool opens as `st` has it whenever it needs to); its index there;
     /// and, for a page viewed on an engine over its source's bytes, where
@@ -223,8 +223,7 @@ impl Views {
     }
 
     /// Source `src`'s base engine, opened in `budget`: what its untouched
-    /// pages render from and their text is read from, and what a document
-    /// asks of its file (its form). It doesn't keep the source, and tells
+    /// pages render from, and what a document asks of its file (its form). It doesn't keep the source, and tells
     /// it when PDFium refuses its bytes.
     pub fn base(&self, src: &Src, budget: Budget) -> Target<EngineKey> {
         let (weak, probe) = (src.downgrade(), src.downgrade());
@@ -268,8 +267,8 @@ fn refuse(src: &Src) -> impl Fn() + Send + Sync + 'static {
 /// A snapshot's pages as OCR reads them (M10.5 §10.4): each realized under
 /// [`ViewInputs::content_only`], so a header or footer sheaf draws, saved
 /// or not, a widget or a comment is never read as the page's content,
-/// drawn and its text read there ([`Text`]) in the background's budget,
-/// which never closes an engine the screen shows. Its text is read with
+/// drawn in the background's budget, which never closes an engine the
+/// screen shows, and its text read from what it draws ([`Text`]). Its text is read with
 /// the recognized text on its stack too, as blank detection reads it, so
 /// the page's own recognized text counts as text whether it's saved or
 /// not.
@@ -278,7 +277,7 @@ pub struct ViewPages {
     text: Text,
     snap: Snapshot,
     inputs: ViewInputs,
-    read: ViewInputs,
+    read: TextOpts,
 }
 
 impl ViewPages {
@@ -286,12 +285,14 @@ impl ViewPages {
     pub fn new(views: Views, snap: Snapshot) -> ViewPages {
         let inputs = ViewInputs::content_only();
         ViewPages {
-            text: Text::new(views.clone(), Budget::Background),
+            text: Text::new(views.realizer().clone()),
             views,
             snap,
-            read: ViewInputs {
-                ocr_over: true,
-                ..inputs.clone()
+            read: TextOpts {
+                inputs: ViewInputs {
+                    ocr_over: true,
+                    ..inputs.clone()
+                },
             },
             inputs,
         }
@@ -311,8 +312,7 @@ impl ViewPages {
 
 impl PageSource for ViewPages {
     fn text_len(&self, page: &OcrPage) -> Result<usize> {
-        let rx = self.text.chars(&self.snap.state, page.id, &self.read);
-        let chars = block_on(rx).context("the render thread is gone")??;
+        let chars = TextService::chars(&self.text, &self.snap, page.id, &self.read)?;
         Ok(chars.text_len())
     }
 

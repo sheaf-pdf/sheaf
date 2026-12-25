@@ -5,7 +5,8 @@
 //! made from ([`PageChars::from_text_page`]).
 //!
 //! It is read past damage, as PDFium reads it: what doesn't read draws
-//! nothing, and the rest of the page has its text. So it's no reading to
+//! nothing, a content stream of the page's among them, and the rest of the
+//! page has its text. So it's no reading to
 //! take text out by, which is [`interp`](super::interp)'s, and fails for
 //! a damaged object.
 //!
@@ -21,7 +22,8 @@ use crate::source::Limits;
 /// Why a page's text can't be read.
 #[derive(Debug, thiserror::Error)]
 pub enum PageTextError {
-    /// Its content streams don't read.
+    /// Its content streams don't read, for a reason that isn't the file's
+    /// damage: I/O, a password, a cap.
     #[error(transparent)]
     Content(#[from] ContentFault),
     /// pdf-gfx stopped, and why: a cap, or an object the source can't read
@@ -44,7 +46,7 @@ pub fn page_text(
     lim: &Limits,
     fonts: &Fonts,
 ) -> Result<TextPage, PageTextError> {
-    let content = PageContent::read(objects, contents, lim)?;
+    let content = PageContent::read_past_damage(objects, contents, lim)?;
     let content = content.concat();
     Ok(laid_out(objects, content, resources, rotation, lim, fonts)?)
 }

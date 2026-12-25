@@ -21,7 +21,7 @@
 //!   heavier than [`ENGINE_BYTES`] closes, pinned or not, and opens again
 //!   at its next request, whoever's request took it past.
 //! - **Background** requests (OCR, blank detection, Trim White, plugins'
-//!   text and page scans) use any open engine, leaving the screen's order
+//!   page scans) use any open engine, leaving the screen's order
 //!   alone, and otherwise open one of their own, at most
 //!   [`BACKGROUND_ENGINES`], so they never close one of the screen's to
 //!   make room. Their group and patch engines weigh at most
@@ -30,11 +30,6 @@
 //!   than [`ENGINE_BYTES`] closes, so a walk over a 7k document opens its
 //!   base engine again about as often as the screen's does (not every 400
 //!   pages). A screen request for one of theirs makes it the screen's.
-//! - **Walks** hold the engine they read their last page on: neither
-//!   budget's count or bytes close it, as if pinned, until the walk reads
-//!   on another or ends, so a walk past pinned engines filling
-//!   [`SCREEN_ENGINES`] doesn't open its group's engine again for each
-//!   page.
 //! - **Liveness:** an engine whose [`Opener`] says its source is gone
 //!   closes at the worker's next turn.
 //! - **Failures:** an engine that doesn't open isn't tried again while its
@@ -42,9 +37,8 @@
 //!   it did before (a key names what its engine opens), and a damaged
 //!   file's repair takes tens of milliseconds a try. An opener that asks
 //!   is told when PDFium refuses its engine's bytes ([`is_refused`],
-//!   [`Opener::on_refused`]), and a render or a query that says where else
-//!   its page is ([`Req::fallback`], [`EnginePool::query`]) reads it from
-//!   there instead.
+//!   [`Opener::on_refused`]), and a render that says where else its page
+//!   is ([`Req::fallback`]) draws it from there instead.
 //!
 //! PDFium tells nothing of an engine's memory, so engines are weighed by
 //! an estimate: [`OPEN_BYTES`], the bytes of the segments the engine alone
@@ -56,17 +50,15 @@
 //! renders of one page of one engine by one job, drawing and format in a
 //! batch render once, and each is answered with the image, whoever asked
 //! (the pool is the whole process's); a render whose receivers are all
-//! dropped is skipped; queries run in the order they came, before the
-//! batch's renders; and a walk over a document's pages (Find's, Patterns';
-//! [`EnginePool::walk`]) reads them `WALK_CHUNK` at a time between
-//! renders, in their order, each on its own engine and falling back as a
-//! query does. The worker blocks on its channel when no walk is pending,
-//! and ends when the last handle is dropped.
+//! dropped is skipped; and what's asked of an engine's document
+//! ([`EnginePool::form_type`]) runs in the order it came, before the
+//! batch's renders. A page's text is no engine's to read (sheaf-ops'
+//! `Text`). The worker blocks on its channel, and ends when the last handle
+//! is dropped.
 //!
-//! **Panics:** an opener, a fallback, a render, a query or a walk's page
-//! that panics (a malformed file) fails its own request, or page, with
-//! why, as an engine that doesn't open does, and the worker goes on
-//! serving every other.
+//! **Panics:** an opener, a fallback or a render that panics (a malformed
+//! file) fails its own request with why, as an engine that doesn't open
+//! does, and the worker goes on serving every other.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -76,7 +68,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow};
-use futures::channel::{mpsc as stream, oneshot};
+use futures::channel::oneshot;
 use sheaf_image::raster::PixelFormat;
 
 use crate::pdfium::PdfiumEngine;
@@ -103,9 +95,6 @@ pub const BACKGROUND_BYTES: usize = 32 << 20;
 /// of its group loaded. A base engine is closed for the screen's bytes
 /// only once it weighs more, so one just opened again isn't closed at once.
 pub const ENGINE_BYTES: usize = 16 << 20;
-
-/// Pages a walk reads a turn, between renders.
-const WALK_CHUNK: usize = 4;
 
 /// What an engine weighs open, by estimate: slice 2's scoped group engines
 /// measured 0.8, 3.6 and 1.2 MB before their pages (the synthetic, heavy
@@ -191,11 +180,10 @@ impl Opener {
 /// Whose engines a request may open, and close to make room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Budget {
-    /// The page view's and the thumbnail strip's, dialogs' previews, and
-    /// Find's and selection's text.
+    /// The page view's and the thumbnail strip's, and dialogs' previews.
     Screen,
     /// Walks over a document's pages: OCR, blank detection, Trim White,
-    /// plugins' text and scans.
+    /// plugins' scans.
     Background,
 }
 
@@ -208,19 +196,10 @@ pub struct Target<K> {
     pub budget: Budget,
 }
 
-/// Where else a render's or a query's page is, should PDFium refuse its
+/// Where else a render's page is, should PDFium refuse its
 /// engine's bytes: an engine and the page's index there. Run on the
 /// worker, once.
 pub type Fallback<K> = Box<dyn FnOnce() -> Result<(Target<K>, PageIndex)> + Send>;
-
-/// How far a walk over a document's pages has got ([`EnginePool::walk`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Walked {
-    /// The pages at the first `n` positions are read.
-    Scanned(usize),
-    /// Every page is read.
-    Done,
-}
 
 /// A render of a page of an engine.
 pub struct Req<K> {
@@ -293,7 +272,7 @@ impl std::error::Error for Shared {
 
 /// `f`'s result, a panic in it an error saying `what` panicked: one
 /// malformed file or query fails its own request, and the worker goes on.
-fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|panic| {
         let why = (panic.downcast_ref::<&str>().copied())
             .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
@@ -330,37 +309,11 @@ fn answer(mut replies: Vec<Reply>, done: Result<Rendered>) {
 /// Where a render's answer goes.
 type Reply = oneshot::Sender<Result<Rendered>>;
 
-/// A query's work, given its engine and the page it loads there (its
-/// fallback's, should it have fallen back), or why there's no engine.
-type Work = Box<dyn FnOnce(Result<(&PdfiumEngine, Option<PageIndex>)>) + Send>;
+/// What's asked of an engine's document, given the engine, or why there's
+/// none.
+type Work = Box<dyn FnOnce(Result<&PdfiumEngine>) + Send>;
 
-/// Where a walk reads the page at a position: its engine, its index there,
-/// and where else it is should PDFium refuse that engine's bytes.
-type Item<K> = dyn Fn(usize) -> Result<(Target<K>, PageIndex, Option<Fallback<K>>)> + Send;
-
-/// A walk's work on the page at a position, given the engine and the page
-/// it reads.
-type Step = dyn Fn(&PdfiumEngine, PageIndex, usize) -> Result<()> + Send;
-
-/// Who a walk tells how far it has got: a channel's sender, whatever it
-/// carries besides.
-trait Listener: Send {
-    fn tell(&self, walked: Walked);
-    /// Whether the receiver is dropped.
-    fn gone(&self) -> bool;
-}
-
-impl<T: From<Walked> + Send> Listener for stream::UnboundedSender<T> {
-    fn tell(&self, walked: Walked) {
-        let _ = self.unbounded_send(walked.into());
-    }
-
-    fn gone(&self) -> bool {
-        self.is_closed()
-    }
-}
-
-/// Where a request whose engine didn't open, for `e`, reads its page
+/// Where a render whose engine didn't open, for `e`, draws its page
 /// instead: its fallback's engine and page, the fallback run once, when
 /// PDFium refused the engine's bytes; otherwise it fails, for `e`.
 fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Target<K>, PageIndex)> {
@@ -370,15 +323,7 @@ fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Targ
 
 enum Msg<K> {
     Render(Req<K>, Reply),
-    Ask {
-        target: Target<K>,
-        /// The page it loads.
-        page: Option<PageIndex>,
-        /// Where else that page is, should PDFium refuse `target`'s bytes.
-        fallback: Option<Fallback<K>>,
-        work: Work,
-    },
-    Walk(Walk<K>),
+    Ask(Target<K>, Work),
     Pin(Owner, Vec<K>),
     Look(mpsc::Sender<Look<K>>),
 }
@@ -423,58 +368,16 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
         rx
     }
 
-    /// `f` run on page `page` of `target`'s engine, on the worker; or, when
-    /// PDFium refuses that engine's bytes, on the page `fallback` says is
-    /// where else it is, the fallback run once, as a render's is. `f` is
-    /// given the page it reads. Queries run in the order they came, before
-    /// their batch's renders; one that panics fails alone.
-    pub fn query<T: Send + 'static>(
-        &self,
-        target: Target<K>,
-        page: PageIndex,
-        fallback: Option<Fallback<K>>,
-        f: impl FnOnce(&PdfiumEngine, PageIndex) -> Result<T> + Send + 'static,
-    ) -> oneshot::Receiver<Result<T>> {
-        // A query that loads a page is given one, its own or its fallback's.
-        self.ask(target, Some(page), fallback, move |e, at| {
-            f(e, at.unwrap_or(page))
-        })
-    }
-
     /// The kind of form the engine's document has. With no fallback: a
     /// document asks it of its file's base engine, and is told so when
     /// PDFium refuses the file.
     pub fn form_type(&self, target: Target<K>) -> oneshot::Receiver<Result<FormType>> {
-        self.ask(target, None, None, |e, _| Ok(e.form_type()))
-    }
-
-    /// Walks the pages at `count` positions, in their order,
-    /// `WALK_CHUNK` a turn between renders: `item`, run on the worker as
-    /// the walk reaches a position, says where its page is read (its
-    /// engine, its index there, and where else it is should PDFium refuse
-    /// that engine's bytes, as a query's fallback does), and `work` reads
-    /// it there, sending what it finds where it likes. A page whose item
-    /// or work fails or panics, or whose engine doesn't open, is passed
-    /// over, logged. The engine it read its last page on stays open while
-    /// it goes on. `tx` is told how far the walk has got after each turn,
-    /// and when it's done; dropping its receiver ends the walk at its next
-    /// turn.
-    pub fn walk<T: From<Walked> + Send + 'static>(
-        &self,
-        count: usize,
-        item: impl Fn(usize) -> Result<(Target<K>, PageIndex, Option<Fallback<K>>)> + Send + 'static,
-        work: impl Fn(&PdfiumEngine, PageIndex, usize) -> Result<()> + Send + 'static,
-        tx: stream::UnboundedSender<T>,
-    ) {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        self.send(Msg::Walk(Walk {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            count,
-            next: 0,
-            item: Box::new(item),
-            work: Box::new(work),
-            tx: Box::new(tx),
-        }));
+        let (tx, rx) = oneshot::channel();
+        let work: Work = Box::new(move |engine| {
+            let _ = tx.send(engine.and_then(|e| guarded("a query", || Ok(e.form_type()))));
+        });
+        self.send(Msg::Ask(target, work));
+        rx
     }
 
     /// How many times the worker has opened an engine, one opened again
@@ -512,26 +415,6 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
         })
     }
 
-    fn ask<T: Send + 'static>(
-        &self,
-        target: Target<K>,
-        page: Option<PageIndex>,
-        fallback: Option<Fallback<K>>,
-        f: impl FnOnce(&PdfiumEngine, Option<PageIndex>) -> Result<T> + Send + 'static,
-    ) -> oneshot::Receiver<Result<T>> {
-        let (tx, rx) = oneshot::channel();
-        let work: Work = Box::new(move |asked| {
-            let _ = tx.send(asked.and_then(|(e, page)| guarded("a query", || f(e, page))));
-        });
-        self.send(Msg::Ask {
-            target,
-            page,
-            fallback,
-            work,
-        });
-        rx
-    }
-
     fn send(&self, msg: Msg<K>) {
         if self.tx.send(msg).is_err() {
             log::error!("render thread is gone");
@@ -560,29 +443,12 @@ impl Slot {
     }
 }
 
-/// A walk over a document's pages in progress, resumed between renders so
-/// it never delays a visible page.
-struct Walk<K> {
-    /// Which walk it is, for what it holds.
-    id: u64,
-    count: usize,
-    /// The position it reads next.
-    next: usize,
-    item: Box<Item<K>>,
-    work: Box<Step>,
-    tx: Box<dyn Listener>,
-}
-
 struct Worker<K> {
     engines: HashMap<K, Slot>,
     /// The engines that didn't open, why, and whether their source lives.
     failed: HashMap<K, (Arc<anyhow::Error>, Arc<Alive>)>,
     pins: HashMap<Owner, Vec<K>>,
     pinned: HashSet<K>,
-    walks: Vec<Walk<K>>,
-    /// The engine each walk read its last page on, and its budget, by the
-    /// walk's id: closed by no count until the walk moves on.
-    held: HashMap<u64, (K, Budget)>,
     /// Counts uses, for the least recently used.
     tick: u64,
     /// Engines opened, one opened again counted again.
@@ -597,8 +463,6 @@ impl<K: Clone + Eq + Hash> Worker<K> {
             failed: HashMap::new(),
             pins: HashMap::new(),
             pinned: HashSet::new(),
-            walks: Vec::new(),
-            held: HashMap::new(),
             tick: 0,
             opened: 0,
             task: task(),
@@ -606,22 +470,10 @@ impl<K: Clone + Eq + Hash> Worker<K> {
     }
 
     fn run(mut self, rx: mpsc::Receiver<Msg<K>>) {
-        loop {
-            // Block only when there's no walk to resume.
-            let first = match self.walks.is_empty() {
-                true => match rx.recv() {
-                    Ok(m) => Some(m),
-                    Err(_) => return,
-                },
-                false => match rx.try_recv() {
-                    Ok(m) => Some(m),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => return,
-                },
-            };
+        while let Ok(first) = rx.recv() {
             // Drain whatever else is queued so requests for the same render
             // (two views of one file, rapid flipping) render once.
-            let mut batch: Vec<Msg<K>> = first.into_iter().collect();
+            let mut batch = vec![first];
             batch.extend(rx.try_iter());
             self.sweep();
             let mut renders: Vec<(Req<K>, Vec<Reply>)> = Vec::new();
@@ -645,13 +497,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                             None => renders.push((req, vec![reply])),
                         }
                     }
-                    Msg::Ask {
-                        target,
-                        page,
-                        fallback,
-                        work,
-                    } => self.ask(target, page, fallback, work),
-                    Msg::Walk(walk) => self.walks.push(walk),
+                    Msg::Ask(target, work) => self.ask(&target, work),
                     Msg::Pin(owner, keys) => self.pin(owner, keys),
                     Msg::Look(reply) => looks.push(reply),
                 }
@@ -666,7 +512,6 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                 }
                 answer(replies, guarded("a render", || self.render(req)));
             }
-            self.walk();
             for reply in looks {
                 let _ = reply.send(self.look());
             }
@@ -730,30 +575,11 @@ impl<K: Clone + Eq + Hash> Worker<K> {
         })
     }
 
-    /// Runs a query's `work` on `target`'s engine, which loads `page`; or
-    /// on its fallback's engine and page, when PDFium refuses `target`'s
-    /// bytes.
-    fn ask(
-        &mut self,
-        mut target: Target<K>,
-        mut page: Option<PageIndex>,
-        fallback: Option<Fallback<K>>,
-        work: Work,
-    ) {
-        let slot = match self.engine(&target) {
-            Ok(slot) => Ok(slot),
-            Err(e) => match fall_back(e, fallback) {
-                Ok((instead, at)) => {
-                    (target, page) = (instead, Some(at));
-                    self.engine(&target)
-                }
-                Err(e) => Err(e),
-            },
-        };
-        match slot {
+    /// Runs `work` on `target`'s engine, or tells it why there's none.
+    fn ask(&mut self, target: &Target<K>, work: Work) {
+        match self.engine(target) {
             Ok(slot) => {
-                work(Ok((&slot.engine, page)));
-                slot.pages.extend(page.map(|p| p.0));
+                work(Ok(&slot.engine));
                 self.settle(target.budget);
             }
             Err(e) => work(Err(e)),
@@ -786,8 +612,8 @@ impl<K: Clone + Eq + Hash> Worker<K> {
     }
 
     /// Closes what's past `budget`'s caps after a request of its, the
-    /// least recently used engine neither pinned nor held by a walk first,
-    /// and then a base engine past its bound (the module's rules).
+    /// least recently used unpinned engine first, and then a base engine
+    /// past its bound (the module's rules).
     fn settle(&mut self, budget: Budget) {
         match budget {
             Budget::Screen => {
@@ -827,13 +653,11 @@ impl<K: Clone + Eq + Hash> Worker<K> {
             .sum()
     }
 
-    /// Closes `budget`'s least recently used engine neither pinned nor
-    /// held by a walk, a base engine only when `bases`: whether there was
-    /// one.
+    /// Closes `budget`'s least recently used unpinned engine, a base
+    /// engine only when `bases`: whether there was one.
     fn close_lru(&mut self, budget: Budget, bases: bool) -> bool {
-        let held = |k: &K| self.held.values().any(|(h, _)| h == k);
         let lru = (self.engines.iter())
-            .filter(|(k, s)| s.budget == budget && !self.pinned.contains(*k) && !held(k))
+            .filter(|(k, s)| s.budget == budget && !self.pinned.contains(*k))
             .filter(|(_, s)| bases || !s.base)
             .min_by_key(|(_, s)| s.used)
             .map(|(k, _)| k.clone());
@@ -841,7 +665,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
     }
 
     /// Closes `budget`'s heaviest base engine heavier than
-    /// [`ENGINE_BYTES`], pinned or held or not: whether there was one.
+    /// [`ENGINE_BYTES`], pinned or not: whether there was one.
     fn close_heaviest_base(&mut self, budget: Budget) -> bool {
         let heaviest = (self.engines.iter())
             .filter(|(_, s)| s.base && s.budget == budget)
@@ -870,51 +694,6 @@ impl<K: Clone + Eq + Hash> Worker<K> {
     fn sweep(&mut self) {
         self.engines.retain(|_, s| (s.alive)());
         self.failed.retain(|_, (_, alive)| alive());
-    }
-
-    /// Takes each walk whose receiver is still there a turn further: its
-    /// next `WALK_CHUNK` pages, each read on its own engine. A walk that
-    /// ends lets go of the engine it held.
-    fn walk(&mut self) {
-        for mut w in std::mem::take(&mut self.walks) {
-            if !w.tx.gone() {
-                let to = (w.next + WALK_CHUNK).min(w.count);
-                for at in w.next..to {
-                    if let Err(e) = self.read(&w, at) {
-                        log::warn!("a walk's page {at}: {e:#}");
-                    }
-                }
-                w.next = to;
-                w.tx.tell(Walked::Scanned(to));
-                if to < w.count {
-                    self.walks.push(w);
-                    continue;
-                }
-                w.tx.tell(Walked::Done);
-            }
-            if let Some((_, budget)) = self.held.remove(&w.id) {
-                self.settle(budget);
-            }
-        }
-    }
-
-    /// Runs `w`'s work on the page at position `at`, on the engine its item
-    /// names; or on its fallback's engine and page, when PDFium refuses
-    /// that engine's bytes.
-    fn read(&mut self, w: &Walk<K>, at: usize) -> Result<()> {
-        let (mut target, mut page, fallback) = guarded("a walk's page", || (w.item)(at))?;
-        let slot = match self.engine(&target) {
-            Ok(slot) => slot,
-            Err(e) => {
-                (target, page) = fall_back(e, fallback)?;
-                self.engine(&target)?
-            }
-        };
-        let read = guarded("a walk's page", || (w.work)(&slot.engine, page, at));
-        slot.pages.insert(page.0);
-        self.held.insert(w.id, (target.engine, target.budget));
-        self.settle(target.budget);
-        read
     }
 
     fn look(&self) -> Look<K> {

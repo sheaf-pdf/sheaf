@@ -82,9 +82,9 @@ impl ViewInputs {
     }
 
     /// A plugin's text, and the reads it records: what
-    /// [`plugin`](Self::plugin) draws that PDFium reads as a page's text,
-    /// its content with the generators and recognized text, and no
-    /// annotation, whose appearance PDFium never reads as text. So a
+    /// [`plugin`](Self::plugin) draws that is a page's text, its content
+    /// with the generators and recognized text, and no annotation, whose
+    /// appearance is no text of the page's. So a
     /// comment's edit doesn't conflict with a call that read only text.
     pub fn plugin_text() -> ViewInputs {
         ViewInputs {

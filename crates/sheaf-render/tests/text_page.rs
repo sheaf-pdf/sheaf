@@ -342,6 +342,36 @@ fn pdfium_s_boxes_break_lines_the_family_reads_whole() {
     );
 }
 
+/// A page is read past a content stream that doesn't decode, as PDFium
+/// reads it: its others have their text, and one with no other has none.
+#[test]
+fn a_stream_that_doesn_t_decode_draws_nothing() {
+    let broken = || {
+        let flate = dictionary! { "Filter" => Object::name("FlateDecode") };
+        Stream::new(flate, b"no zlib".to_vec())
+    };
+    let drawn = |text: &str, y: i32| {
+        let content = format!("BT /F1 18 Tf 72 {y} Td ({text}) Tj ET");
+        Stream::new(dictionary! {}, content.into_bytes())
+    };
+    let page = |streams: Vec<Stream>| {
+        let mut pdf = Pdf::load_mem(&drawing(b"")).expect("the fixture");
+        let page = pdf.page_iter().next().expect("one page");
+        let streams: Vec<Object> = (streams.into_iter())
+            .map(|stream| pdf.add_object(stream).into())
+            .collect();
+        let page = pdf.get_dictionary_mut(page).expect("its page");
+        page.set("Contents", streams);
+        saved(pdf)
+    };
+    let several = page(vec![drawn("one", 500), broken(), drawn("two", 400)]);
+    for (bytes, want) in [(several, "one\ntwo"), (page(vec![broken()]), "")] {
+        for read in [family(&bytes), pdfium(&bytes)] {
+            assert_eq!(read[0].text(0, read[0].len()), want);
+        }
+    }
+}
+
 /// A page for each rule by which PDFium puts spaces and line ends between
 /// what's drawn, and the order it reads it in: the family's text is
 /// PDFium's, but that it ends a line with a line feed alone, and keeps a

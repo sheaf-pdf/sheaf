@@ -72,7 +72,7 @@ impl DocView {
     }
 
     /// Run `f` with page `page`'s characters as the screen shows it: now
-    /// if they're at hand, or once the render worker has read them. None
+    /// if they're at hand, or once the text's thread has read them. None
     /// when they can't be read.
     pub(crate) fn with_chars(
         &mut self,

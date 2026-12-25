@@ -1119,6 +1119,13 @@ const RETIRED_PDF_LINT: &[(&str, u8)] = &[
 /// sheaf defined: the crate family's types are used again under the same
 /// names, through `content`.
 const RETIRED_M18: &[(&str, u8)] = &[
+    // A page's text is read from the document's objects
+    // (`Realizer::page_text`, by sheaf-ops' `Text`), on its caller's
+    // thread or the text's own: the pool runs nothing on an engine's page
+    // but renders, and walks no document.
+    ("pool::EnginePool::query", 27),
+    ("pool::EnginePool::walk", 27),
+    ("pool::Walked", 27),
     // Resources by what they are are pdf-content-streams' (`Res`, made by
     // its constructors and read by `id()` and `body()`; `ResBody`;
     // `ResId`), re-exported by `content`: sheaf has no module of its own
@@ -1319,6 +1326,11 @@ const LEDGERS: &[(&[(&str, u8)], &str)] = &[
 /// Last segments only a path matches: names the new design uses again
 /// (§17), and words common enough to name other things.
 const QUALIFIED_ONLY: &[&str] = &[
+    // What Find and the command palette look for, and the walks over an
+    // object, a page tree or bookmarks: not the engine pool's (M18 slice
+    // 27).
+    "query",
+    "walk",
     // pdf-content-streams' resources and categories, which `content`
     // re-exports: not the ones sheaf defined (M18 slice 19).
     "Res",

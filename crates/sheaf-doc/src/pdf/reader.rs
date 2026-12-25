@@ -504,7 +504,7 @@ impl LazyPdf {
     /// of it, where it holds both of one `get` read first; what needs the
     /// record reads it then. One that fails to read is read again by
     /// `get`, which keeps the error as it keeps any.
-    fn peek_one(&self, id: ObjectId) -> Result<Option<Cow<'_, Object>>> {
+    pub(crate) fn peek_one(&self, id: ObjectId) -> Result<Option<Cow<'_, Object>>> {
         let Some(slot) = self.slot(id) else {
             return Ok(None);
         };

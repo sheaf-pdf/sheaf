@@ -30,13 +30,15 @@ use crate::text_layer::overlaps_line;
 /// it draws under the inputs a caller passes, its realization's, so the
 /// screen, the file and the text agree. An inserted, duplicated, cropped
 /// or edited page has the text it draws, and so does a page whose source
-/// PDFium refuses (from its group's realization); an unsaved header or
-/// recognized text is read where the inputs draw it. Boxes are in
-/// PageSpace, as the engine gives them (§5).
+/// PDFium refuses; an unsaved header or recognized text is read where the
+/// inputs draw it. Boxes are in PageSpace, as the content places them
+/// (§5).
 ///
-/// It blocks until the engine has read the page: for a thread that may
-/// wait on the engine pool (a plugin's, blank detection's), never the
-/// pool's own worker, which answers it.
+/// It reads the page on the caller's thread, from the document's objects
+/// ([`Realizer::page_text`]), and waits on no engine: for a thread that
+/// may take the time (a plugin's, blank detection's), not the app's own.
+///
+/// [`Realizer::page_text`]: crate::realize::Realizer::page_text
 ///
 /// Only a page's characters, where §10.5 has a document `search` too: the
 /// one caller that searches a whole document, the app, can't block, so its
@@ -49,9 +51,9 @@ pub trait TextService: Send + Sync {
 /// What a page's text is read under: the view inputs it's realized with
 /// (§10.4), so OCR's check and blank detection read the page's content
 /// alone and Find reads it as the screen shows it. §10.5's `fields`
-/// (fields' display text, M10 slice 14) has no use yet: PDFium reads a
-/// page's text from its content and never a widget's appearance, so no
-/// field's value is in it.
+/// (fields' display text, M10 slice 14) has no use yet: a page's text is
+/// its content's and never a widget's appearance's, so no field's value is
+/// in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextOpts {
     pub inputs: ViewInputs,

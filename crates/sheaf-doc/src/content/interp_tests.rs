@@ -1278,22 +1278,24 @@ fn a_font_whose_program_fails_by_io_stops_the_page() {
     }
 }
 
-/// A page's text is read past a form the file has damaged, which draws
-/// nothing, where an interpretation that draws forms stops at it; but not
-/// past one the source's I/O fails to read, nor past a content stream
-/// that doesn't decode.
+/// A page's text is read past a form or a content stream the file has
+/// damaged, which draws nothing, where an interpretation that draws forms
+/// stops at the one and [`PageContent::read`] at the other; but not past
+/// one the source's I/O fails to read.
+///
+/// [`PageContent::read`]: crate::content::PageContent::read
 #[test]
-fn text_is_read_past_a_damaged_form_alone() {
-    let mut f = fixture::marked();
+fn text_is_read_past_damage_alone() {
+    let f = fixture::marked();
     let resources = f.resources().and_then(Object::as_dict);
     let xobjects = resources.and_then(|r| r.get(b"XObject")?.as_dict());
     let form = xobjects.and_then(|x| x.get(b"Fm")?.as_reference());
     let form = form.expect("/Fm");
     let contents = contents(f.page());
-    let read = |pdf: &Pdf, error| {
+    let read = |pdf: &Pdf, id, error| {
         let source = Unreadable {
             pdf,
-            id: form,
+            id,
             error,
             lent: false,
         };
@@ -1307,9 +1309,9 @@ fn text_is_read_past_a_damaged_form_alone() {
             &fonts,
         )
     };
-    let text = read(&f.pdf, damaged).expect("read past the form");
+    let text = read(&f.pdf, form, damaged).expect("read past the form");
     assert_eq!(text.text(), "a\nA\na\nb\na");
-    match read(&f.pdf, gone) {
+    match read(&f.pdf, form, gone) {
         Err(PageTextError::Gfx(GfxError::Unreadable(u))) => assert_eq!(u.id, form),
         other => panic!("{other:?}"),
     }
@@ -1317,14 +1319,21 @@ fn text_is_read_past_a_damaged_form_alone() {
         dictionary! { "Filter" => Object::name("FlateDecode") },
         b"no zlib".to_vec(),
     );
-    f.pdf.objects.insert(contents[0], broken.into());
-    let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
-    match page_text(&f.pdf, &contents, f.resources(), Rotation::R0, &lim, &fonts) {
+    let first = contents[0];
+    match read(&f.pdf, first, gone) {
         Err(PageTextError::Content(ContentFault::Stream { stream, .. })) => {
-            assert_eq!(stream, contents[0]);
+            assert_eq!(stream, first);
         }
         other => panic!("{other:?}"),
     }
+    // One whose object doesn't read, and one whose data doesn't decode.
+    let without = read(&f.pdf, first, damaged).expect("read past its object");
+    let mut pdf = f.pdf.clone();
+    pdf.objects.insert(first, broken.into());
+    assert!(crate::content::PageContent::read(&pdf, &contents, &Limits::DEFAULT).is_err());
+    let nothing = ObjectId::new(0, 0);
+    let undecoded = read(&pdf, nothing, gone).expect("read past its data");
+    assert_eq!(undecoded, without);
 }
 
 /// The visitor can stop it: the summary says so.

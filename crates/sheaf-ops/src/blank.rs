@@ -17,9 +17,9 @@
 //! or not, never makes a page content. Its text is read with its
 //! recognized text, saved or not, which is the page's too, and its pixels
 //! without, recognized text being invisible. An edited, inserted or
-//! duplicated page is read from its realization, and so is every page of
-//! a source PDFium refuses.
-//! The engines open in the background's budget, so a search never closes
+//! duplicated page is drawn from its realization, and so is every page of
+//! a source PDFium refuses; text is read without an engine ([`Text`]).
+//! The engines that draw open in the background's budget, so a search never closes
 //! one the screen shows.
 
 use std::collections::HashSet;
@@ -139,7 +139,7 @@ pub fn find(
     };
     progress.set_total(Some(wanted.len() as u64), PAGES);
     let pages: Vec<_> = st.pages().collect();
-    let text = Text::new(views.clone(), Budget::Background);
+    let text = Text::new(views.realizer().clone());
     let content = ViewInputs::content_only();
     let read = TextOpts {
         inputs: ViewInputs {

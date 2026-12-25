@@ -327,22 +327,44 @@ impl PageContent {
         contents: &[ObjectId],
         lim: &Limits,
     ) -> Result<PageContent, ContentFault> {
+        PageContent::read_or(objects, contents, lim, Err)
+    }
+
+    /// [`PageContent::read`] past the file's damage: a stream that doesn't
+    /// read or decode for it ([`Why::Damaged`]) draws nothing, as in
+    /// PDFium, and the page is its others. One that doesn't for any other
+    /// reason (the source's I/O, a password, a cap) fails it all the same.
+    pub(crate) fn read_past_damage(
+        objects: &impl ReadObjects,
+        contents: &[ObjectId],
+        lim: &Limits,
+    ) -> Result<PageContent, ContentFault> {
+        PageContent::read_or(objects, contents, lim, |fault| match fault {
+            ContentFault::Stream { error, .. } if why(&error) == Why::Damaged => Ok(()),
+            fault => Err(fault),
+        })
+    }
+
+    /// [`PageContent::read`], a stream's fault what `or` makes of it: Ok
+    /// leaves the stream out.
+    fn read_or(
+        objects: &impl ReadObjects,
+        contents: &[ObjectId],
+        lim: &Limits,
+        or: impl Fn(ContentFault) -> Result<(), ContentFault>,
+    ) -> Result<PageContent, ContentFault> {
         let cap = lim.content.decompressed;
         let mut ids = Vec::new();
         let mut dicts = Vec::new();
         let mut join = Join::new(&lim.content.bounds());
         let mut take = |id: ObjectId, stream: &Stream| -> Result<(), ContentFault> {
-            let data = stream
-                .decompressed_content_with_limit(join.room())
-                .map_err(|e| match e {
-                    crate::pdf::Error::Limit(crate::pdf::Limit::Decompressed) => {
-                        ContentFault::TooLarge(cap)
-                    }
-                    e => ContentFault::Stream {
-                        stream: id,
-                        error: e,
-                    },
-                })?;
+            let data = match stream.decompressed_content_with_limit(join.room()) {
+                Ok(data) => data,
+                Err(crate::pdf::Error::Limit(crate::pdf::Limit::Decompressed)) => {
+                    return Err(ContentFault::TooLarge(cap));
+                }
+                Err(error) => return or(ContentFault::Stream { stream: id, error }),
+            };
             join.push(&data).map_err(|_| ContentFault::TooLarge(cap))?;
             ids.push(id);
             dicts.push(stream.dict.clone());
@@ -357,14 +379,14 @@ impl PageContent {
                     }
                     _ => Ok(Vec::new()),
                 })
-                .or_else(|e| missing(id, e).map(|()| Ok(Vec::new())))??;
+                .or_else(|e| missing(id, e).or_else(&or).map(|()| Ok(Vec::new())))??;
             for entry in entries {
                 objects
                     .read(entry, |object| match object.value() {
                         Value::Stream(stream) => take(entry, stream),
                         _ => Ok(()),
                     })
-                    .or_else(|e| missing(entry, e).map(Ok))??;
+                    .or_else(|e| missing(entry, e).or_else(&or).map(Ok))??;
             }
         }
         Ok(PageContent {

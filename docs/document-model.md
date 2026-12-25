@@ -604,14 +604,14 @@ not what's stored.
   (slice 20), the only API served since, is PageSpace throughout, each
   `page-info` carrying its `to-view` and `from-view` maps, and the
   adapter is gone.
-- **PDFium's text is PageSpace** (slice 14): `page_chars` gives each
-  character's loose box as PDFium has it, in the page's user space, with
-  the angle it's drawn at, and `PageChars` finds lines in the frame most
-  of the page's characters are drawn upright in, not by its `/Rotate`
-  (Text and printing). The device 16 times the page's size that mapped
-  text into the displayed space is gone; plugins' text was mapped into
-  0.3's frame at the API's edge, as marks were, until API 0.4 gave it in
-  PageSpace (slice 20).
+- **A page's text is PageSpace** (slice 14): the PDF family's text page
+  gives each character's box in the page's user space, with the angle
+  it's drawn at (PDFium's loose boxes until M18 slice 27), and
+  `PageChars` finds lines in the frame most of the page's characters are
+  drawn upright in, not by its `/Rotate` (Text and printing). The device
+  16 times the page's size that mapped text into the displayed space is
+  gone; plugins' text was mapped into 0.3's frame at the API's edge, as
+  marks were, until API 0.4 gave it in PageSpace (slice 20).
 - **The clipboard** (version 2) holds marks in the edit frame of the page
   they were copied from, each turned relative to it. A paste maps them
   through the target page's frame, so they land where they were seen and
@@ -4353,7 +4353,7 @@ print preview nor what OCR reads:
 | Print preview | `print(markup)` | with "Comments and markups", as the screen; without, no marks and no other tools' comments (as print prints them), the form's widgets either way. From slice 19, with markup, the page's printed annotations flattened as print draws them (`export::print_preview`) |
 | OCR (`ViewPages`), blank detection and blank review's reads, plugins' recognition; Trim White (slice 15), on its measuring state | `content_only()`; blank detection's text with `ocr_over` (slice 14), and OCR's "skip pages with text" check's (slice 18) | the page's own content: no header, watermark, background (slice 16: nor the blocks of the document's own that the file holds), recognized text on its stack (slice 18: the blocks of recognized text the file holds are the page's content, and stay unless a filter takes them out), widgets or annotations, at its shown box (Trim White's: its file's own crop box) |
 | Plugins' renders | `plugin()`: `screen()` with `marks: ByEngine`, for the render and its reads alike | as the saved file will draw it, sheaf's marks and the header, watermarks and backgrounds, saved or not, included, in the file's own orientation |
-| Plugins' text (slice 14) | `plugin_text()`: `plugin()` with no marks, widgets or other tools' annotations, for the text and its reads alike | what of the page PDFium reads as text: its content, and the header and recognized text, saved or not; no annotation's text, which PDFium's text page never reads |
+| Plugins' text (slice 14) | `plugin_text()`: `plugin()` with no marks, widgets or other tools' annotations, for the text and its reads alike | the page's text: its content, and the header and recognized text, saved or not; no annotation's text, which is no text of its page's |
 
 `foreign` (other tools' comments and links) isn't in §10.1's list: print
 preview without markup and `content_only` draw no annotations at all,
@@ -4530,10 +4530,11 @@ plugins' renders and the dialogs' previews never see the failure, and as
 a render key is what a page draws, not where from, the image that lands
 is under the key the next frame's view has, so no blank image is kept and
 nothing is asked again. A section PDFium refuses over a base it reads
-would be drawn standalone too; `realize_corpus` fails on one. From slice
-14 a page's text is read the same way (a query's fallback), so text,
-Find, Patterns, selection, plugin text, OCR's "skip pages with text"
-check and Remove Blank Pages work on such a source, and printing it
+would be drawn standalone too; `realize_corpus` fails on one. A
+page's text asks no engine (M18 slice 27; from slice 14 a query fell back
+as a render does), so text, Find, Patterns, selection, plugin text, OCR's
+"skip pages with text" check and Remove Blank Pages work on such a
+source, and printing it
 prints sheaf's own print file from memory, as every print does (Text and
 printing), and from slice 15 Trim White measures its pages through the
 views too (Crop as geometry). What still fails on it is the form type's
@@ -4628,18 +4629,17 @@ own `Read + Seek` before, slice 2); `Opener::base` or
 source is still a document's (a `Weak<Source>`). The pool is generic over
 its key and knows nothing of the realizer: sheaf-render depends on
 sheaf-doc only for the door to the family's render backend
-(`sheaf_doc::pdf::render`). Renders (`Req`), queries (`query`, a closure
-run on an engine's page, falling back as a render does, from slice 14;
-`form_type`) and walks over a document's pages (`walk`, slice 14: four
-pages a turn between renders, each on its own engine, several at once,
-ended by dropping the receiver) keep the old worker's ways: priorities,
-and a dropped receiver's render skipped. Requests in a batch for one
+(`sheaf_doc::pdf::render`). It draws, and answers for a document's form
+type (`form_type`); reading text on it, by queries and walks over a
+document's pages (slice 14), went with M18 slice 27. Renders (`Req`) keep
+the old worker's ways: priorities, and a dropped receiver's render
+skipped. Requests in a batch for one
 render (an engine's page by one job, drawing and format) render once and
 each is answered with the image, since in a pool of the whole process
 two documents, print preview or a plugin may ask for the same one. An
-opener, a fallback, a render, a query or a walk's page that panics (a
-malformed file) fails its own request, or page, with why, as an engine
-that doesn't open does, and the worker serves every other.
+opener, a fallback or a render that panics (a
+malformed file) fails its own request with why, as an engine that
+doesn't open does, and the worker serves every other.
 
 - **Pinned** engines are each pane's, the thumbnail strip's and print
   preview's visible ones (`docview::Pins`, which tells the pool only
@@ -4655,22 +4655,16 @@ that doesn't open does, and the worker serves every other.
   next request (about every 1,256 distinct pages a lone base engine draws,
   by the estimate; on the heavy 7k each reopen takes about 0.7 s, its
   form environment loading every field).
-- **The background's** requests (OCR, blank detection, plugins' text and
-  scans, Trim White from slice 15) use any open engine without moving
-  the screen's order, and otherwise open their own, at most 2, so a walk
-  never closes a screen engine; a screen request or a pin makes one of
+- **The background's** requests (OCR, blank detection, plugins' renders
+  and scans, Trim White from slice 15) use any open engine without moving
+  the screen's order, and otherwise open their own, at most 2, so work
+  over every page never closes a screen engine; a screen request or a pin makes one of
   theirs the screen's. Their group and patch engines weigh at most 32
   MB. From slice 14 their base engines grow into what the screen's
   engines leave of 96 MB, and past it the heaviest over 16 MB closes, as
   the screen's does: held to 32 MB, a base engine opened again every
-  ~380 pages (19 times in Find Blank Pages over the synthetic 7k; 6
-  now).
-- **Walks** (from slice 14) hold the engine they read their last page
-  on: no count or byte rule but the base engines' closes it until the
-  walk reads on another or ends. With pinned engines filling the
-  screen's 6, Find's group engine closed after every page it read and
-  opened again for the next (6,232 opens over the headed synthetic 7k,
-  37.5 s; 49 and 12.1 s held).
+  ~380 pages (19 times in Find Blank Pages over the synthetic 7k, 6
+  once they grew).
 - **Weights** are an estimate, since PDFium reports none: 4 MiB an engine
   (`OPEN_BYTES`, slice 2's scoped engines measured 0.8–3.6 MB open), 75 KiB
   a page loaded (`PAGE_BYTES`, the scanned's 74 KB a page) and the bytes of
@@ -4688,8 +4682,8 @@ that doesn't open does, and the worker serves every other.
   told (`Opener::on_refused`), and a render that names where else its
   page is (`Req::fallback`) renders from there (the realizer's section,
   above).
-- **Idle,** the worker blocks on its channel; with no walk pending it
-  wakes only for a request.
+- **Idle,** the worker blocks on its channel, and wakes only for a
+  request.
 
 ### The app on views
 
@@ -4724,8 +4718,7 @@ that doesn't open does, and the worker serves every other.
 - **OCR** reads pages through `ViewPages`: each page of the run's snapshot
   realized under `content_only`, in the background's budget at the lowest
   priority, turned as it shows; from slice 14 its text length is the
-  text service's (`Text`, the background's budget) under `content_only`,
-  each page read from its own view. From slice 18 a later round of the
+  text service's (`Text`) under `content_only`. From slice 18 a later round of the
   run reads the pages that changed during the one before from the
   current version's snapshot (Text layers (OCR)).
   sheaf-ocr's `PageSource` takes the `OcrPage` (`text_len(&OcrPage)`,
@@ -4738,7 +4731,7 @@ that doesn't open does, and the worker serves every other.
   realized under `ByEngine` inputs in the background's budget, in the
   file's own orientation (docs/plugins.md).
 - **Text, search and opening.** Find, Patterns and text selection read
-  each page from its view through the text service (from slice 14, Text
+  each page through the text service (from slice 14, Text
   and printing; slice 13 had Find read the primary's base engine, and
   selection each page's source's). Opening, recovering and
   inserting open no engine: `DocView::ask_form_type` asks the primary's
@@ -4812,9 +4805,11 @@ naming none, it fails).
 ## Text and printing (M10.5 slice 14)
 
 A page's text is read from what it draws, as its pixels are: the text
-service reads each page's characters from the engine and page its view
-renders from, under the inputs its caller passes, so the screen, the
-file and the text agree (§10.5 of `plan/complete/m10.5-edit-api/README.md`). An
+service reads each page's characters from the objects its realization is
+made of, under the inputs its caller passes, so the screen, the
+file and the text agree. The PDF family reads them (`TextPage`, M18 slice
+27); no engine is opened or asked, where PDFium read them on the pool's
+worker until then (§10.5 of `plan/complete/m10.5-edit-api/README.md`). An
 inserted file's page, a duplicate, a crop, a page with recognized text
 or a header not yet saved, and every page of a source PDFium refuses have
 the text they draw. Printing, print preview and page images come from
@@ -4827,28 +4822,38 @@ pub trait TextService: Send + Sync {                  // sheaf_doc, blocking
 pub struct TextOpts { pub inputs: ViewInputs }
 pub enum Query { Literal { query: String, match_case: bool }, Pattern(Arc<Regex>) }
 impl PageChars { pub fn find(&self, q: &Query) -> Vec<TextHit>; pub fn text_len(&self) -> usize; }
-pub struct Text { views: Views, budget: Budget, .. } // sheaf_ops::text, impl TextService
+impl Realizer {                                       // sheaf_doc::realize
+    pub fn page_text(&self, st, page, inputs, fonts: &Fonts) -> Result<TextPage>;
+}
+pub struct Text { .. }                                // sheaf_ops::text, impl TextService
 impl Text {
+    pub fn new(realizer: Arc<Realizer>) -> Text;
     pub fn chars(&self, st, page, inputs) -> oneshot::Receiver<Result<Arc<PageChars>>>;
     pub fn cached(&self, st, page, inputs) -> Option<Arc<PageChars>>; // a paint's
     pub fn search(&self, st, q: Query, inputs) -> mpsc::UnboundedReceiver<Found>;
-}
-impl<K> EnginePool<K> {                               // sheaf_render::pool
-    pub fn query<T>(&self, target, page, fallback: Option<Fallback<K>>,
-                    f: impl FnOnce(&PdfiumEngine, PageIndex) -> Result<T>) -> oneshot::Receiver<Result<T>>;
-    pub fn walk<T: From<Walked>>(&self, count, item, work, tx: UnboundedSender<T>);
 }
 ```
 
 ### Characters in PageSpace
 
-`PdfiumEngine::page_chars` gives each character PDFium extracts with its
-loose box as PDFium has it, in the page's user space (PageSpace, §5), and
-the angle it's drawn at, counter-clockwise (PDFium's
-`FPDFText_GetCharAngle` is clockwise, and is turned around); a character
-PDFium generates (a space between words, a line break) has no box. The
-device 16 times the page's size that mapped text into the displayed
-frame is gone. `PageChars::from_engine` reads lines in the frame most
+The PDF family's text page (`pdf-gfx`'s `TextPage`, through
+`content::page_text`) lays a page's text out as PDFium's does: the
+characters its content draws, its forms' too, in reading order, with the
+spaces and line breaks PDFium puts between them. It's read past the
+file's damage: a form, a font or a content stream that doesn't read or
+decode draws nothing, and the page has the rest of its text; I/O, a
+password or a cap fails it. Each character has a box in the page's user
+space (PageSpace, §5), turned as it's drawn, and `PageChars` keeps the
+box's bounds and the angle of its bottom edge, counter-clockwise; one the
+layout adds (a space between words, a line break) has no box. Where no
+descriptor or program gives a standard 14 font's heights they're Adobe's,
+so those boxes are lower than PDFium's, which are the drawn face's.
+PDFium's own characters (`PdfiumEngine::page_chars`) are the tests'
+oracle: every page of `text_page`'s fixtures beside them, each difference
+held by name, and `just tier-text` over the corpus, each classed and held
+by exact count. The device 16 times the page's size that mapped text into
+the displayed frame is gone. `PageChars` reads lines itself, whichever
+engine its characters are from: in the frame most
 of the boxed characters are drawn upright in (`upright`, the nearest
 quarter turn, the lesser on a tie, R0 with none), not by the page's
 `/Rotate`, so text that runs down the page selects a line at a time, and
@@ -4860,9 +4865,9 @@ boxes, mapped through the page's `to_view`, against PDFium's own
 page-to-device mapping within 1/16 pt (on a plain page the frame is the
 y flip `to_view_is_pdfium_s_page_to_device_on_every_page` checks), and
 sheaf-ops' text tests check each turned or offset corpus page
-duplicated, read from its group's realization, against its source page
-(780,238 characters, none apart, asserted as a floor over the full
-corpus).
+duplicated, read from its group's realization, against its source page,
+by PDFium and as the document's text reads it (780,238 characters, none
+apart, asserted as a floor over the full corpus).
 
 `PageChars::find` matches the text as `text()` reads it: words apart by
 a space, lines by a line break. A literal's words match where the
@@ -4879,64 +4884,71 @@ layers' search beside it, so every consumer matches the same way.
 
 ### The text service
 
-`Text` (sheaf-ops) is one document's text in one budget: the app's
-`Doc.text` in the screen's, plugins' and blank detection's in the
-background's. A page's characters are read on the pool's worker by a
-query (`EnginePool::query`): its view (`Views::view`), then where that
-view reads it (`Views::locate`: the engine, the page's index there, and
-the fallback a render of it would have), then `page_chars` and
-`PageChars::from_engine` on the engine. What's read is kept by the page's
+`Text` (sheaf-ops) is one document's text, over its realizer: the app's
+`Doc.text`, and one a run or a call for OCR, blank detection and plugins.
+`Realizer::page_text` reads a page by one of two ways, which is the
+model's to say (`realize::untouched`), not the engine's its view is on:
+
+- **A page left alone** is its source's own: the page table's contents
+  and resources, over the source's objects. So whether PDFium refuses the
+  source changes nothing text reads.
+- **Any other page** is its delta (what the realizer keeps for its
+  group's section), numbered alone, over the source's objects, before a
+  section is written of them: what an engine would read from the bytes,
+  the page's content and what sheaf draws on it. Its numbers are its own,
+  as two pages of a group may claim one of the source's, so nothing kept
+  by an object's number, a font least of all, is shared with another
+  page's.
+
+`tests/text.rs` holds the two alike, to the bit, on every fixture page,
+and either to what sheaf's own reader and the family read from the
+realization's bytes; `realize_corpus` does so over the corpus, beside its
+pixels.
+
+What's read is kept by the page's
 render key, the last 64 pages (`CHARS_KEPT`, the oldest read let go
 first): a page that draws the same under the same inputs, in this state
 or another, or as a duplicate, is read once, and anything it draws
 changing changes its key, so an edit reads it again. §10.5's cache of
 untouched pages by source and index is this one, since an untouched
-page's key is its base page's. `Text::cached` is the paint's, which can't
-wait; `TextService::chars` blocks, for a thread that may wait on the pool
-(a plugin call's, blank detection's), never the worker's.
-
-A query is the pool's generic request: a closure run on the page of the
-engine, given the page it reads. It falls back as a render does: when
-PDFium refuses the engine's bytes, the fallback runs once on the worker
-and the closure reads the page of the engine it names (the page's group,
-a file of its own), so a source PDFium refuses has text, through its
-groups, even for a page viewed on its base before the refusal was known.
-A password error doesn't fall back, and a fallback that panics fails its
-query alone. The form type's query has no page and no fallback: it's how
-a document learns PDFium refused its file.
+page's key is its base page's. A source's fonts are kept too, for its
+untouched pages to share. `Text::cached` is the paint's, which can't
+wait; `TextService::chars` reads on its caller's thread, for one that may
+wait (a plugin call's, blank detection's); and `Text::chars` and
+`Text::search`, which the app asks, are answered on a thread the text
+starts when first asked (`sheaf-text`), which ends once its last clone
+is dropped. A page that panics as it's read (a malformed file) fails
+alone. A layer the inputs turn off has its text all the same, as it had
+from PDFium.
 
 What each consumer reads under (`TextOpts.inputs`, §10.4):
 
-| Consumer | Inputs | Budget |
-|---|---|---|
-| Find and Patterns, selection, calculator picks, text markup (the app's `Doc.text`) | the screen's (`Doc.inputs`) | the screen's |
-| A plugin's `page-text`, `search`, `pattern-search`, `text-boxes` and `words` | `plugin_text()`, the page's text as the saved file will draw it (§14.3) | the background's, a `Text` a call |
-| OCR's "skip pages with text" (`ViewPages::text_len`) | `content_only()` with `ocr_over` (slice 18) | the background's |
-| Blank detection's text | `content_only()` with `ocr_over` | the background's |
+| Consumer | Inputs |
+|---|---|
+| Find and Patterns, selection, calculator picks, text markup (the app's `Doc.text`) | the screen's (`Doc.inputs`) |
+| A plugin's `page-text`, `search`, `pattern-search`, `text-boxes` and `words` | `plugin_text()`, the page's text as the saved file will draw it (§14.3) |
+| OCR's "skip pages with text" (`ViewPages::text_len`) | `content_only()` with `ocr_over` (slice 18) |
+| Blank detection's text | `content_only()` with `ocr_over` |
 
-PDFium extracts a page's text from its content, never from a widget's
-appearance, so no consumer reads a form field's value as text; §10.5's
+A page's text is its content's, never a widget's
+appearance's, so no consumer reads a form field's value as text; §10.5's
 `fields` (fields' display text, M10 slice 14) has no use yet, and
 `TextOpts` names only the inputs.
 
 ### Find and Patterns
 
-A search walks the document's own order on the pool's worker
-(`Text::search` over `EnginePool::walk`), four pages a turn between
-renders: at each position the walk views the page and locates it, then
-reads its characters on that page's engine (falling back as a query
-does), runs `find`, and sends the page's hits with its position and id
-(`Found::Hits`), then how far it has got (`Found::Scanned`), and `Done`
-last, on one channel so a page's hits come before its `Scanned`. Each page
-is read where its view is: an untouched page on its source's base engine,
-an edited, inserted, duplicated or (from slice 15) cropped one on its
-group's realization (a crop's was its derived copy's until then). A walk
+A search walks the document's own order on the text's thread
+(`Text::search`), a page a turn, between the pages asked for: at each
+position it reads the page's characters (`Realizer::page_text`), runs
+`find`, and sends the page's hits with its position and id
+(`Found::Hits`), then every fourth page how far it has got
+(`Found::Scanned`), and `Done` last, on one channel so a page's hits come
+before its `Scanned`. A walk
 keeps nothing of what it reads (a 7k walk never evicts the screen's
 selection characters), holds its state until it's done or its receiver
 is dropped (the app drops it on a new search and at close), and passes
-over, logged, a page whose engine doesn't open or whose read fails or
-panics. It holds the engine it reads on, so the screen's count never
-closes a group's engine between two of its pages. The worker blocks on its channel when no walk is pending. The app
+over, logged, a page whose read fails or panics. It takes nothing from
+the screen's renders, which are another thread's. The app
 reads under the screen's inputs, so a header not yet saved and recognized
 text are found, and hits are in PageSpace, by `PageId` and position
 (`Hit::on`).
@@ -4961,13 +4973,13 @@ block of its own, drawn before the generators over the page.
 
 When PDFium refuses the primary, the notice says "PDFium can't read this
 file as saved, so its pages are drawn from sheaf's copy": Find, Patterns,
-selection and plugin text read its pages from their groups.
+selection and plugin text read its pages as any other's.
 
 ### Plugins, blank detection and OCR
 
 - **Plugins.** A call's `DocContext.text` is a `TextService`, a `Text` of
-  its own in the background's budget. Its text calls read under
-  `plugin_text()`, what of `plugin()` PDFium reads as text, and record
+  its own. Its text calls read under
+  `plugin_text()`, what of `plugin()` is a page's text, and record
   that page's `render_reads` under it (the page, every generator, and the
   order where a page-numbering header calls for it), so an unsaved
   header's edit conflicts with a call that read the page's text and a
@@ -4986,16 +4998,16 @@ selection and plugin text read its pages from their groups.
   not, as it did; a header never does), then its pixels under
   `content_only`, rendered at about 60 dpi by the pool in the
   background's budget, with `progress.check` between pages. A failed text
-  read counts as no text, so the pixels decide. A page at a time, each a
-  query: over the synthetic 7k 12.3 s and 6 base engine opens, beside
-  10.4 s for its old engine's `page_text` (the heavy's pages all have
-  annotations, so none is read). It no longer opens an
+  read counts as no text, so the pixels decide. Over the synthetic 7k it
+  takes 9.5 s and opens no engine, beside 11.4 s and 6 base engine opens
+  when PDFium read the text (the heavy's pages all have annotations, so
+  none is read). It no longer opens an
   engine of its own (nor, from slice 15, does Trim White: `engine_for` is
   gone); the command line, which has no process pool, makes views of its own
   (`Views::start`).
 - **OCR's "skip pages with text"** reads each page's text length through
   `ViewPages`' `Text` under `content_only`, so a page of a refused source
-  is checked through its group rather than failing. From slice 18 it reads
+  is checked as any other. From slice 18 it reads
   with `ocr_over`, as blank detection does: the blocks of recognized text
   a file holds are the page's content, so text recognized in this session
   counts too, and a page recognized before is skipped whether its text is
@@ -5029,7 +5041,8 @@ search); the OCR layers' own search (`text_layer::search`,
 `boxes_in_rect`); the 16× device and the queries through it
 (`Renderer::search_page`, `pattern_search_page`, `text_boxes_in_rect`,
 `SearchHit`, `sheaf_render::Rect`) and the pool's text queries
-(`page_chars`, `page_text`, `page_text_len` and the rest, now `query`);
+(`page_chars`, `page_text`, `page_text_len` and the rest, then `query`
+and `walk`, which M18 slice 27 took out);
 plugins' `TextSource`, `TextMatch` and `EngineText`; blank detection's
 own engine; the print temp file and `PdfiumEngine::open(path)`.
 `tests/retired.rs` lists them, but for `sheaf_render::Rect`, whose name
@@ -5038,19 +5051,10 @@ own engine; the print temp file and `PdfiumEngine::open(path)`.
 **Numbers** (AMD EPYC 7302P, release; the 7k gate harness, one run each,
 no baseline or gate):
 
-| Find "Draft" over every page, the screen's budget and inputs | Synthetic | Heavy |
+| Find "Draft" over every page, a header on each (7,000 hits), the screen's inputs, 6 groups pinned | Synthetic | Heavy |
 |---|---|---|
-| as opened (no hit; every page on the base engine) | 11.4 s, 612 pages/s, 6 engines opened | 8.0 s, 874 pages/s, 6 engines opened |
-| a header on every page (7,000 hits, each page from its group) | 12.2 s, 574 pages/s, 55 engines opened | 9.1 s, 773 pages/s, 55 engines opened |
-
-As opened, the base engine opens six times: once, then again each time
-the pages it has loaded take the screen's engines past 96 MB (about every
-1,200 pages, as the pool's bound says); headed, each of the 55 groups'
-engines opens once and the base engine never. Reading a page's
-characters with their boxes is about 1.2× PDFium's own `FPDFText_Find`
-on the same page (one engine, no pool: 11.1 s against 9.0–9.3 s for the
-synthetic's 7,000 pages, 7.5 s against 6.2 s for the heavy's), since it
-asks PDFium four things a character.
+| read by the PDF family from each page's delta (M18 slice 27) | 12.1 s, 578 pages/s, no engine opened | 11.1 s, 628 pages/s, no engine opened |
+| read by PDFium on each group's engine, before it | 12.5 s, 562 pages/s, 49 engines opened | 9.2 s, 757 pages/s, 49 engines opened |
 
 ## Crop as geometry (M10.5 slice 15)
 

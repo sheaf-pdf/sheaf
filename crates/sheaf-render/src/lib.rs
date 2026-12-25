@@ -22,7 +22,7 @@
 
 pub mod pool;
 
-pub use pool::{Budget, EnginePool, Fallback, Opened, Opener, Owner, Req, Target, Walked};
+pub use pool::{Budget, EnginePool, Fallback, Opened, Opener, Owner, Req, Target};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -343,7 +343,7 @@ pub mod pdfium {
     /// thread (M10 slice 1's note). pdfium-render's `thread_safe` feature
     /// locks each call alone, not a sequence of them (M18 slice 26). The
     /// lock is fair: a thread that unlocks and locks again at once, as a
-    /// walk or a search does, goes behind the threads already waiting
+    /// walk of a document's page sizes does, goes behind the threads already waiting
     /// (with std's mutex it kept winning, and a page-size walk beside
     /// another document's renders took minutes). A thread that holds it
     /// may take it again, so it may call into an engine while it does.

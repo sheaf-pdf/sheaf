@@ -275,7 +275,7 @@ impl Doc {
         #[cfg(feature = "plugins")]
         let plugin_cell = Arc::new(arc_swap::ArcSwap::from_pointee(model.published()));
         let views = Views::new(engines());
-        let text = Text::new(views.clone(), Budget::Screen);
+        let text = Text::new(views.realizer().clone());
         let strip_pins = Pins::new(views.pool());
         Doc {
             model,

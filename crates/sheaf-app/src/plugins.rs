@@ -1146,10 +1146,10 @@ pub fn ocr_source(views: &Views, config: sheaf_ocr::OcrConfig) -> Arc<dyn sheaf_
     Arc::new(EngineOcr(views.clone(), config))
 }
 
-/// Pages' text for plugins, read through `views` in the background
-/// budget, each page from what it draws (M10.5 §10.5).
+/// Pages' text for plugins, each page's read from what it draws in
+/// `views`' document (M10.5 §10.5), on the asking plugin's thread.
 pub fn text_source(views: &Views) -> Arc<dyn TextService> {
-    Arc::new(Text::new(views.clone(), Budget::Background))
+    Arc::new(Text::new(views.realizer().clone()))
 }
 
 enum CallKind {
