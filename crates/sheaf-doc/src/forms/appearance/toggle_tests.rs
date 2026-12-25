@@ -132,6 +132,47 @@ fn a_button_is_stale_where_its_state_moved_and_its_file_draws_no_on_state() {
     assert_eq!(now(&d), want, "back to its file's /Yes");
 }
 
+/// A widget whose file's on state is a name that holds no stream (a null,
+/// or an object that isn't there), or whose least name is one beside a
+/// name that does: pressed on, it shows that name, as PDFium's press does,
+/// and its appearances are made, since its file draws nothing under it.
+#[test]
+fn an_on_state_that_holds_no_stream_is_made() {
+    let mut f = Form::new(1);
+    let missing = Object::from(ObjectId::new(9_999, 0));
+    for (i, (name, held)) in [("null", Object::null()), ("gone", missing)]
+        .iter()
+        .enumerate()
+    {
+        let (_, kids) = f.buttons(name, 0, &[Button::at(2 * i, None, Some("Off"))]);
+        f.dict(kids[0]).set(
+            "AP",
+            dictionary! { "N" => dictionary! { "Choice" => held.clone() } },
+        );
+        let both = format!("{name}, beside a stream");
+        let (_, kids) = f.buttons(&both, 0, &[Button::at(2 * i + 1, None, Some("Off"))]);
+        let form = f.pdf.add_object(Stream::new(dictionary! {}, Vec::new()));
+        f.dict(kids[0]).set(
+            "AP",
+            dictionary! { "N" => dictionary! { "Zeta" => form, "Choice" => held.clone() } },
+        );
+    }
+    let mut d = open(&f.bytes(), None);
+    for name in [
+        "null",
+        "gone",
+        "null, beside a stream",
+        "gone, beside a stream",
+    ] {
+        let aid = widget_of(&d, name, 0);
+        assert!(!stale(d.state(), aid), "{name}: as read");
+        fx::press(&mut d, aid);
+        assert_eq!(state_changed(d.state(), aid), Some("Choice"), "{name}");
+        assert!(stale(d.state(), aid), "{name}");
+        assert_eq!(toggle_of(&d, name, 0).on_state, b"Choice", "{name}");
+    }
+}
+
 /// What a look holds: whether it's a radio button's, its `/MK /CA`, the
 /// name its on state goes under (its file's own, else its index under
 /// `/Opt`, else `Yes`, as a press names it), and its frame, the field's

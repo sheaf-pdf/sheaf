@@ -1842,7 +1842,7 @@ export value, or a press of one widget) and a combo box's or list box's
   its field's widgets as the family counts them (`WidgetProps.index`; a
   field's own dictionary that's a widget beside kid widgets after them),
   with its on state's name (`WidgetProps.on_state`: the least name of
-  its `/AP /N` that names a stream and isn't `Off`, PDFium's rule; else
+  its `/AP /N` that isn't `Off`, whatever it holds, PDFium's rule; else
   its index where the field has `/Opt`, `FieldProps.has_opt`; else
   `Yes`), its export value (`/Opt`'s entry at its place: a button
   field's `/Opt` keeps its places, and an item is an option as the family
@@ -1862,10 +1862,9 @@ export value, or a press of one widget) and a combo box's or list box's
   (`forms::group::on_state`, from its record and its field's), which is
   what a toggle's look takes. Over every corpus form,
   each check box and radio field's group is the family's own reading
-  (63,116 fields, 76,925 widgets alike, and the names and export values
-  of the 109 the model holds no widget for), but for held classes: 36
-  fields whose own dictionary is a widget beside kids (the family has no
-  place for it), widgets on no page, and fields only one reader reads.
+  (63,117 fields, 76,962 widgets alike, and the names and export values
+  of the 119 the model holds no widget for), but for held classes:
+  widgets on no page, and the 28 fields of forms sheaf reads as damaged.
 - **The plain data** (`look(st, aid)`): `Look::Toggle` (`ToggleLook`:
   whether it's a radio button's, its `/MK /CA`, which names its mark, and
   its on state's name as the group names it), `Look::Choice`
@@ -1887,8 +1886,8 @@ export value, or a press of one widget) and a combo box's or list box's
   copies a choice's options.
 - **What's made** (`stale`): a check box's or radio button's widget that
   shows a state its file's doesn't (`state_changed`) and whose file's
-  `/AP /N` has no on state, the whole set, as PDFium makes every state at
-  once; one whose file has an on state keeps its appearances, and only
+  `/AP /N` has no on state, or one that holds no stream, the whole set, as
+  PDFium makes every state at once; one whose file draws its on state keeps its appearances, and only
   its `/AS` moves. A choice's widget whose value's texts moved (an empty
   text isn't no value: it selects an option whose export value is
   empty). A push button's whose captions moved. `/AS` is written from

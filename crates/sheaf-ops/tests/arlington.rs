@@ -2439,7 +2439,7 @@ fn pressed_save(
                 continue;
             };
             let read = r.src.form().widget_by_object(r.id);
-            if read.is_none_or(|read| read.on_state.is_some()) {
+            if read.is_none_or(|read| read.on_drawn) {
                 continue;
             }
             let held = buttons(st, field).is_some_and(|group| group.on_state(aid).is_some());

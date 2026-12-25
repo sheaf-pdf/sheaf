@@ -846,12 +846,12 @@ fn a_widget_has_its_place_among_its_fields_widgets() {
 /// A state of `/AP /N`: its name, and whether its value is a stream.
 type States<'a> = (&'a [u8], bool);
 
-/// A widget's on state: of `/AP /N`'s names whose value is a stream, not
-/// empty and not `Off`, the least by its bytes; none where `/N` is one
-/// stream, or no such name's value is a stream. `states` keeps every
-/// name, in order.
+/// A widget's on state: of `/AP /N`'s names, not empty and not `Off`, the
+/// least by its bytes, whether its value is a stream (`on_drawn`) or not;
+/// none where `/N` is one stream, or has no such name. `states` keeps
+/// every name, in order.
 #[test]
-fn a_widgets_on_state_is_the_least_name_of_a_stream() {
+fn a_widgets_on_state_is_the_least_name() {
     let mut f = Form::new(1);
     let ap = |f: &mut Form, names: &[States]| {
         let mut n = crate::pdf::Dictionary::new();
@@ -869,9 +869,9 @@ fn a_widgets_on_state_is_the_least_name_of_a_stream() {
             &[(b"Zeta", true), (b"Alpha", true), (b"Off", true)],
             Some("Alpha"),
         ),
-        (&[(b"Off", true), (b"On", false)], None),
+        (&[(b"Off", true), (b"On", false)], Some("On")),
         (&[(b"Off", true), (b"", true)], None),
-        (&[(b"B", false), (b"C", true), (b"Off", true)], Some("C")),
+        (&[(b"B", false), (b"C", true), (b"Off", true)], Some("B")),
         (&[(b"Off", true)], None),
         // By its bytes: 0x90 after `Y`.
         (&[(b"\x90x", true), (b"Yes", true)], Some("Yes")),
@@ -890,6 +890,8 @@ fn a_widgets_on_state_is_the_least_name_of_a_stream() {
     for (i, (names, on)) in cases.iter().enumerate() {
         let w = form.widget_by_object(ids[i]).unwrap();
         assert_eq!(w.on_state.as_deref(), *on, "case {i}");
+        let drawn = (names.iter()).any(|&(n, stream)| stream && Some(n) == on.map(str::as_bytes));
+        assert_eq!(w.on_drawn, drawn, "case {i}");
         let all: Vec<String> = (names.iter())
             .map(|(n, _)| n.iter().map(|&b| char::from(b)).collect())
             .collect();
@@ -897,6 +899,13 @@ fn a_widgets_on_state_is_the_least_name_of_a_stream() {
     }
     let w = form.widget_by_object(stream).unwrap();
     assert_eq!((w.on_state.as_deref(), w.has_appearance), (None, true));
+    // The field's own list of them says the same: a stream's dictionary
+    // isn't its states.
+    let listed = |id| form.field_by_object(id).unwrap().on_states.clone();
+    assert_eq!(listed(stream), [None]);
+    for (i, (_, on)) in cases.iter().enumerate() {
+        assert_eq!(listed(ids[i]), [on.map(str::to_string)], "case {i}");
+    }
 }
 
 /// A push button's `/MK` and `/H`: its three captions, each a text and
