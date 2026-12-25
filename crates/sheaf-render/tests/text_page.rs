@@ -330,7 +330,9 @@ fn a_page_s_characters_are_pdfium_s_or_held() {
 /// text turned up the page that an `/ActualText` replaces, whose
 /// characters PDFium splits across the line, not along it, so each is on a
 /// line of its own; and text of a negative size, which runs backward, whose
-/// last letter the box PDFium gives it puts on another line.
+/// last letter the box PDFium gives it puts on another line, where it has
+/// ink past its advance: in the face PDFium is built with, and not in
+/// Arial, which it draws in on Windows and macOS ([`INK_PAST`]).
 #[test]
 fn pdfium_s_boxes_break_lines_the_family_reads_whole() {
     let read = |content: &[u8]| {
@@ -350,11 +352,16 @@ fn pdfium_s_boxes_break_lines_the_family_reads_whole() {
         ]
     );
     let backward = read(b"BT /F1 -18 Tf 300 200 Td (back) Tj ET");
+    let theirs = if cfg!(target_os = "linux") {
+        "bac\nk"
+    } else {
+        "back"
+    };
     assert_eq!(
         backward,
         [
             (Rotation::R0, "back".to_string()),
-            (Rotation::R0, "bac\nk".to_string())
+            (Rotation::R0, theirs.to_string())
         ]
     );
 }
