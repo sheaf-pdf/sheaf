@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::pdf::annots::{
-    self, AnnotColor, AnnotSubtype, AppearanceEntry, AttachmentIcon, BorderStyle,
+    self, AnnotColor, AnnotState, AnnotSubtype, AppearanceEntry, AttachmentIcon, BorderStyle,
     FileAttachmentAnnot, FreeTextIntent, LineEnding, LineIntent, PolyIntent, PolyKind, ReplyKind,
     ShapeKind, StampName, TextMarkupKind, TypedAnnot,
 };
@@ -214,14 +214,13 @@ fn convert_read<P: Objects + ?Sized>(
     let point = |x: f32, y: f32| Pt { x, y };
     let mut color = a.color().and_then(rgb);
     let kind = match a.typed() {
-        TypedAnnot::Text(t) => {
-            let state = t.state.clone().unwrap_or_default();
+        TypedAnnot::Text(_) => {
+            let AnnotState { model, state, .. } = a.state().cloned().unwrap_or_default();
+            let state = state.unwrap_or_default();
             match irt_name(pdf, dict) {
                 Some(parent) if !state.is_empty() => AnnotKind::Status {
                     parent,
-                    model: (t.state_model.clone())
-                        .filter(|m| !m.is_empty())
-                        .unwrap_or_else(|| REVIEW.to_string()),
+                    model: (model.filter(|m| !m.is_empty())).unwrap_or_else(|| REVIEW.to_string()),
                     state,
                 },
                 Some(parent) => AnnotKind::Reply { parent },
@@ -353,7 +352,7 @@ fn convert_read<P: Objects + ?Sized>(
         color: color.unwrap_or([0, 0, 0]),
         opacity: markup.map_or(1.0, |m| m.opacity),
         stroke,
-        author: (markup.and_then(|m| m.author.clone())).unwrap_or_default(),
+        author: (markup.and(a.author()).unwrap_or_default()).to_string(),
         contents,
         modified: text(b"M"),
         created: text(b"CreationDate"),
@@ -470,7 +469,7 @@ fn attachment<P: Objects + ?Sized>(
         .intern(bytes.into(), BlobKind::Attachment)?
         .id()
         .stem();
-    let name = (f.file_name.clone())
+    let name = (f.spec.as_ref().map(|spec| spec.name.clone()))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "attachment".into());
     let icon = match &f.icon {
