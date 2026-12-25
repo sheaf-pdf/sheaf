@@ -102,7 +102,7 @@ pub const FIELD_FONTS: usize = 256;
 /// The most fonts a source keeps for its pages' text
 /// ([`Source::text_page`]): past it they're let go together, and those
 /// the next pages draw in are read again. A file's pages share a few
-/// dozen (the heavy 7,000-page fixture has 70, which a Find over it holds
+/// dozen (the heavy 7,000-page fixture has 72, which a Find over it holds
 /// in 4 MB); one put together from many files can have a subset of its
 /// own for every page, and a Find over it would otherwise keep them all
 /// for as long as the document is open.
