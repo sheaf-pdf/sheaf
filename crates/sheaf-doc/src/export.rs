@@ -38,6 +38,8 @@ use crate::materialize::{
 };
 use crate::model::{DocState, Document, PageId, Snapshot};
 use crate::serialize::durable;
+use crate::source::OpenError;
+use crate::store::{BlobKind, Src, Store};
 use crate::tx::export::transform_name;
 use crate::tx::{Actor, Cap, EditError, ExportTx, LowerCx, actor_exports, transform_cap};
 
@@ -481,6 +483,16 @@ pub fn printed(
 ) -> Result<Vec<u8>, ExportError> {
     let exported = run(Export::print(from, pages, markup), &PRINT_ANSWERS, p)?;
     Ok(exported.bytes.expect("a print file is bytes"))
+}
+
+/// The print file in `bytes` ([`printed`]'s) as sheaf reads it: the size of
+/// each of its pages as it prints ([`Source::page_size`]), and its text
+/// ([`Source::text_page`]).
+///
+/// [`Source::page_size`]: crate::source::Source::page_size
+/// [`Source::text_page`]: crate::source::Source::text_page
+pub fn read_printed(bytes: Arc<[u8]>) -> Result<Src, OpenError> {
+    Store::new().open(bytes, BlobKind::printed())
 }
 
 /// What print preview realizes of page `page` of `from`'s version (§16 row

@@ -676,6 +676,7 @@ fn text_opens_no_engine_and_waits_for_none() {
             budget: Budget::Screen,
         },
         page: PageIndex(0),
+        size: d.primary().page_size(0),
         job: Job::Page {
             width: 40,
             rotation: Rotation::R0,

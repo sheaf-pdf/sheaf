@@ -9,7 +9,8 @@
 //! turned off, by a patch of the catalog; a comment hidden on its page and
 //! not its duplicate; a crop's comments, link and widget, and its content
 //! alone for OCR; sheaf's marks, renamed at open or not, left to the
-//! screen; watermarks and backgrounds not yet saved (slice 16); and fields
+//! screen; watermarks and backgrounds not yet saved (slice 16); a whole
+//! page's size, which is PDFium's though it isn't asked; and fields
 //! whose own dictionary is a widget beside kid widgets, pressed or filled,
 //! and a widget a `/NeedAppearances` form left bare, which a Rewrite makes
 //! once a field is filled (M10 slice 9).
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::executor::block_on;
 
-use sheaf_doc::export::{Export, print_preview};
+use sheaf_doc::export::{Export, print_preview, read_printed};
 use sheaf_doc::forms::fixture::{Form, every_mark_kind, kids_beside, row, write_marks};
 use sheaf_doc::layers::LayerId;
 use sheaf_doc::model::Mark;
@@ -48,7 +49,9 @@ use sheaf_doc::serialize::fixture::{
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::tx::fixture as fx;
 use sheaf_doc::{Actor, Document, PageId, TextLayer};
-use sheaf_edit::{BlobSel, GridPos, Margins, Rotation, Turn, WatermarkContent, WatermarkSpec, Z};
+use sheaf_edit::{
+    BlobSel, GridPos, Margins, PageSize, Rotation, Turn, WatermarkContent, WatermarkSpec, Z,
+};
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::job::{EngineFactory, HAS_TEXT_MIN_CHARS};
 use sheaf_ocr::{EngineKind, OcrConfig, OcrEvent, OcrRequest, PageSource};
@@ -164,6 +167,125 @@ fn numbered(section: &[u8]) -> Vec<u32> {
     (re.captures_iter(section))
         .map(|c| std::str::from_utf8(&c[1]).unwrap().parse().unwrap())
         .collect()
+}
+
+/// Four pages whose boxes are no whole number of points: one plain; one the
+/// file turns a quarter and crops; one it turns three quarters; and one
+/// whose crop box reaches past its media box.
+fn uneven() -> Vec<u8> {
+    let mut pdf = Pdf::with_version("1.7");
+    let root = pdf.new_object_id();
+    let boxes = |b: [f32; 4]| b.map(Object::from).to_vec();
+    let kids: Vec<Object> = [
+        ([7.3, 11.1, 602.27, 853.01], None, 0),
+        (
+            [0.0, 0.0, 595.276, 841.89],
+            Some([33.33, 20.7, 500.01, 700.3]),
+            90,
+        ),
+        ([-10.6, -20.4, 419.53, 595.28], None, 270),
+        (
+            [0.0, 0.0, 612.1, 791.9],
+            Some([100.45, 50.05, 900.0, 640.6]),
+            0,
+        ),
+    ]
+    .into_iter()
+    .map(|(media, crop, rotate): ([f32; 4], Option<[f32; 4]>, i64)| {
+        let content = b"0 0 1 rg 60 400 200 120 re f 1 0 0 rg 240 200 80 90 re f".to_vec();
+        let content = pdf.add_object(Stream::new(dictionary! {}, content));
+        let mut page = dictionary! {
+            "Type" => Object::name("Page"), "Parent" => root, "Contents" => content,
+            "MediaBox" => boxes(media), "Rotate" => rotate,
+        };
+        if let Some(crop) = crop {
+            page.set("CropBox", boxes(crop));
+        }
+        pdf.add_object(page).into()
+    })
+    .collect();
+    pdf.objects.insert(
+        root,
+        dictionary! { "Type" => Object::name("Pages"), "Count" => kids.len() as i64, "Kids" => kids }
+            .into(),
+    );
+    let catalog =
+        pdf.add_object(dictionary! { "Type" => Object::name("Catalog"), "Pages" => root });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// A whole page drawn through the views, which size it by the document's
+/// geometry, is the picture PDFium's own size of its engine's page makes, its
+/// dimensions and its pixels, in a pane turned each way: a page left alone,
+/// turned by the file, cropped by it, turned by the reader, and cropped,
+/// turned and headed in a group; from a sound base, from a damaged one, whose
+/// groups are files of their own, and from one PDFium refuses, whose first
+/// render is its fallback's. Each size is PDFium's to the bit, and so is each
+/// size sheaf reads of the print file.
+#[test]
+fn whole_pages_are_the_size_pdfium_says() {
+    let bases = [uneven(), damaged(uneven()), behind_junk(uneven())];
+    for (bytes, name) in bases.into_iter().zip(["sound", "damaged", "refused"]) {
+        let mut d = opened(bytes, name, None);
+        assert_eq!(d.primary().base_sound(), name != "damaged");
+        let [plain, turned, cropped, headed] = [0, 1, 2, 3].map(|i| d.page(i).unwrap());
+        let margins = Margins {
+            top: 40.4,
+            right: 30.3,
+            bottom: 50.7,
+            left: 20.1,
+        };
+        crop(&mut d, &[cropped], margins);
+        let ops = vec![
+            fx::rotate(&[turned, cropped], Turn::Quarter),
+            fx::set_header(fx::header("Draft"), Some(&[headed])),
+        ];
+        d.commit_ops(ops, "Edit").unwrap();
+        let (views, inputs) = (views(), ViewInputs::plugin());
+        let mut engines = HashSet::new();
+        for page in [plain, turned, cropped, headed] {
+            for pane in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
+                let ours = drawn(&views, &d, page, &inputs, pane);
+                // After the first render, so of a refused base the group.
+                let (view, r) = realized(&views, &d, page, &inputs);
+                let engine =
+                    PdfiumEngine::open_segments(r.segments, r.password.as_deref()).unwrap();
+                let index = PageIndex(view.index);
+                let job = Job::Page {
+                    width: WIDTH,
+                    rotation: pane.plus(view.job.rotation),
+                };
+                let theirs = engine.render(index, job, PixelFormat::Rgba).unwrap();
+                let at = format!("{name}, {page:?}, {pane:?}");
+                let dims = |r: &Raster| (r.width, r.height);
+                assert_eq!(dims(&ours), dims(&theirs), "{at}");
+                assert_eq!(differing(&ours, &theirs), 0, "{at}");
+                let size = d.state().engine_size(page).unwrap();
+                assert_eq!(bits(size), bits(engine.page_size(index).unwrap()), "{at}");
+                engines.insert(std::mem::discriminant(&view.engine));
+            }
+        }
+        assert_eq!(d.primary().base_refused(), name == "refused");
+        // The base's engine and a group's, or a refused base's group alone.
+        assert_eq!(engines.len(), 1 + usize::from(name != "refused"), "{name}");
+        let pages: Vec<PageId> = d.state().order().iter().copied().collect();
+        let printed: Arc<[u8]> = d.export_bytes(|f, _| Export::print(f, &pages, true)).into();
+        let read = read_printed(printed.clone()).unwrap();
+        let engine = PdfiumEngine::open_bytes(printed, None).unwrap();
+        assert_eq!((read.page_count(), engine.page_count()), (4, 4));
+        for i in 0..4 {
+            let theirs = engine.page_size(PageIndex(i)).unwrap();
+            assert_eq!(bits(read.page_size(i)), bits(theirs), "{name}, printed {i}");
+        }
+    }
+}
+
+/// A size's bits.
+fn bits(size: PageSize) -> [u32; 2] {
+    [size.width, size.height].map(f32::to_bits)
 }
 
 /// Two edited pages of one group, their headers drawn in one font, and a

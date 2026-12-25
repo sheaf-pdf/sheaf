@@ -412,7 +412,8 @@ fn dump_file(path: &str, bytes: Arc<[u8]>, form: bool, mut keep: Option<&mut Kee
         if i == 0 {
             let mx = engine.render_with(page, job, PixelFormat::Bgra, MATRIX);
             columns.push(drawn("mx", mx, keep.is_some().then_some(&mut rasters)));
-            let tr = engine.render_transparent(page, WIDTH);
+            let size = engine.page_size(page);
+            let tr = size.and_then(|size| engine.render_transparent(page, size, WIDTH));
             columns.push(drawn("tr", tr, keep.is_some().then_some(&mut rasters)));
             first = Some((columns, rasters));
             // Its place, filled once its line is whole.

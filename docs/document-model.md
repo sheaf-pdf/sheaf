@@ -4366,7 +4366,7 @@ not by what the overlay writes: `PageView.annots` is PDFium's
 form's widgets, which PDFium draws only that way, slice 2), and a render
 without widgets goes by a matrix that places the page where the
 `FFLDraw` path does, from PDFium's own size of it, at every rotation and
-for tiles (`PdfiumEngine::render_with(page, job, format, Draw)`, which the
+for tiles (`PdfiumEngine::draw(page, size, job, format, Draw)`, which the
 PDF family's PDFium adapter draws since M18 slice 25). Placed alike, the
 two are not always drawn alike: PDFium's two calls may draw the same
 content otherwise. Per-id hiding and
@@ -4632,7 +4632,15 @@ sheaf-doc only for the door to the family's render backend
 (`sheaf_doc::pdf::render`). It draws, and opens an engine that is asked
 only to open (`open`); reading text on it, by queries and walks over a
 document's pages (slice 14), and a document's form type went with M18
-slice 27. Renders (`Req`) keep
+slice 27. A render's request (`Req`) has its page's size in points too,
+which a whole page is sized in pixels by (`sheaf_render::sized`):
+`Views::draw` fills it from the document's geometry
+(`DocState::engine_size`: the page's boxes as they are now, under its
+base page's own `/Rotate`), where the engine asked PDFium until M18 slice
+27. It's PDFium's size of the engine's page to the bit on every page
+`tier-realize` realizes; on a file whose pages PDFium numbers otherwise
+than sheaf's page table, a whole page is the table's size, as its layout
+and tiles are. Renders keep
 the old worker's ways: priorities, and a dropped receiver's render
 skipped. Requests in a batch for one
 render (an engine's page by one job, drawing and format) render once and
@@ -5024,11 +5032,16 @@ there (`sheaf_print::submit(job, Arc<[u8]>)`): CUPS runs `lp <options>
 -`, reading the job on its stdin from a thread of its own while `lp`'s
 output is read (a failed `lp` says why first; a write that fails after
 `lp` succeeded fails the job), and GDI opens the bytes with
-`PdfiumEngine::open_bytes`. That was `PdfiumEngine::open(path)`'s last
-use, and it's gone: PDFium opens only bytes. Print preview draws through
+`PdfiumEngine::open_bytes`, each page placed by the size sheaf reads of
+it (`export::read_printed`, M18 slice 27). That was
+`PdfiumEngine::open(path)`'s last use, and it's gone: PDFium opens only bytes. Print preview draws through
 the views (slice 13), and image export (PNG, TIFF) renders the print
 file's bytes on an engine of its own, already in memory before this
-slice; the only file it writes is its output's, the TIFF through a
+slice, each page at the size sheaf reads of it. Text export opens no
+engine since M18 slice 27: it reads the print file back
+(`export::read_printed`) and writes each page's text as the PDF family
+lays it out (`Source::text_page`), its lines' trailing spaces taken off.
+The only file an export writes is its output, a TIFF through a
 `.part` beside it. A child-process test runs print, print preview and
 both exports with `TMPDIR` an empty, unwritable directory and a fake
 `lp` reading its stdin. A source PDFium refuses prints: its print file

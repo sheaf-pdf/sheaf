@@ -1134,6 +1134,15 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("pool::EnginePool::form_type", 27),
     ("form_bar::Forms::form_type", 27),
     ("docview::DocView::ask_form_type", 27),
+    // A whole page is sized by sheaf's own reading of it (`Req::size`,
+    // `sheaf_render::sized` of it), not by asking PDFium; and an export
+    // reads its print file itself (`read_printed`), for its pages' text and
+    // sizes, with PDFium opened for their pictures alone (`Pictures`). What
+    // mended PDFium's text went with it.
+    ("pdfium::PdfiumEngine::sized", 27),
+    ("export::flattened", 27),
+    ("export::render_at", 27),
+    ("export::page_text", 27),
     // Resources by what they are are pdf-content-streams' (`Res`, made by
     // its constructors and read by `id()` and `body()`; `ResBody`;
     // `ResId`), re-exported by `content`: sheaf has no module of its own
@@ -1342,6 +1351,13 @@ const QUALIFIED_ONLY: &[&str] = &[
     // What PDFium says a document's form is, which tests hold the
     // family's kind to: `PdfiumEngine`'s, not the pool's (M18 slice 27).
     "form_type",
+    // The size in pixels of a page of a size in points
+    // (`sheaf_render::sized`), Export Flattened (`Export::flattened`) and
+    // what else is, and the stamp tests' `render_at`: not what asked an
+    // engine or an export's (M18 slice 27). (`page_text` is below.)
+    "sized",
+    "flattened",
+    "render_at",
     // pdf-content-streams' resources and categories, which `content`
     // re-exports: not the ones sheaf defined (M18 slice 19).
     "Res",

@@ -25,7 +25,7 @@ use futures::executor::block_on;
 use sheaf_doc::forms::fixture::{Form, row};
 use sheaf_doc::pdf::{Document as Pdf, Object, ObjectId, Stream, dictionary};
 use sheaf_doc::serialize::fixture::{USER, encrypted, form, rc4_aes_128_and_aes_256};
-use sheaf_edit::Rotation;
+use sheaf_edit::{PageSize, Rotation};
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_render::pdfium::PdfiumEngine;
 use sheaf_render::pool::{
@@ -35,6 +35,12 @@ use sheaf_render::pool::{
 use sheaf_render::{
     Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target, is_locked,
     is_refused,
+};
+
+/// The size of every page of [`pdf`]'s and [`scans`]' files.
+const LETTER: PageSize = PageSize {
+    width: 612.0,
+    height: 792.0,
 };
 
 /// Set in a process that runs one test alone.
@@ -207,6 +213,7 @@ impl Pool {
         let req = Req {
             target,
             page: PageIndex(page),
+            size: LETTER,
             job: Job::Page {
                 width,
                 rotation: Rotation::R0,
@@ -434,6 +441,7 @@ fn first(target: Target<u32>) -> Req<u32> {
     Req {
         target,
         page: PageIndex(0),
+        size: LETTER,
         job: Job::Page {
             width: 40,
             rotation: Rotation::R0,
@@ -443,6 +451,47 @@ fn first(target: Target<u32>) -> Req<u32> {
         priority: 0,
         fallback: None,
     }
+}
+
+/// A whole page is as high as its request's size makes it, whatever PDFium
+/// says of the page: sheaf's own reading sizes it, and the engine is asked
+/// for pixels alone. A page's tile has its pixels already.
+#[test]
+fn a_whole_page_is_sized_by_its_request() {
+    let bytes = pdf(1);
+    let pool = Pool::new();
+    let drawn = |size, job| {
+        let target = pool.target(0, &bytes, true, Budget::Screen);
+        let req = Req {
+            size,
+            job,
+            ..first(target)
+        };
+        block_on(pool.pool.render(req)).unwrap().unwrap().raster
+    };
+    let half = PageSize {
+        width: 612.0,
+        height: 396.0,
+    };
+    let whole = |rotation| Job::Page {
+        width: 306,
+        rotation,
+    };
+    let dims = |r: Raster| (r.width, r.height);
+    assert_eq!(dims(drawn(LETTER, whole(Rotation::R0))), (306, 396));
+    assert_eq!(dims(drawn(half, whole(Rotation::R0))), (306, 198));
+    assert_eq!(dims(drawn(half, whole(Rotation::R90))), (306, 473));
+    let tile = Job::Tile {
+        page_width: 306,
+        page_height: 396,
+        x: 0,
+        y: 0,
+        w: 306,
+        h: 396,
+        rotation: Rotation::R0,
+    };
+    let page = drawn(LETTER, whole(Rotation::R0));
+    assert_eq!(differing(&drawn(half, tile), &page), 0);
 }
 
 /// A render whose receiver is dropped while the worker is busy never
@@ -901,6 +950,7 @@ fn annotation_flags_draw_widgets_alone() {
                 let req = Req {
                     target: pool.target(key, &files[file], true, Budget::Screen),
                     page: PageIndex(0),
+                    size: PageSize { width, height },
                     job,
                     draw,
                     format: PixelFormat::Rgba,

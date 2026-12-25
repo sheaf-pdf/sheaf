@@ -10,6 +10,8 @@ anyhow.workspace = true
 log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The print file's pages as sheaf reads them, for their sizes.
+sheaf-doc.workspace = true
 sheaf-image.workspace = true
 sheaf-edit.workspace = true
 sheaf-render.workspace = true

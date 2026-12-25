@@ -2,7 +2,8 @@
 //!
 //! Two layers:
 //! - [`pdfium::PdfiumEngine`]: an engine, synchronous: one document open in
-//!   PDFium, its pages drawn and its text read.
+//!   PDFium, its pages drawn; and, for tests to hold sheaf's own reading
+//!   to, its pages' sizes and text and the document's kind of form.
 //! - [`EnginePool`]: one worker thread that owns every engine it's asked
 //!   for, opening each when a request first needs it and closing them by
 //!   its budgets (M10.5 §10.3), so the UI thread never blocks on PDFium.
@@ -10,9 +11,10 @@
 //!
 //! An engine is the PDF family's PDFium document (`pdfs`' adapter, through
 //! `sheaf_doc::pdf::render`): its pages are drawn through the family's
-//! trait for a document an engine opened (`RenderedDoc`), and its text
-//! and form asked of PDFium itself. PDFium is process-global and not
-//! thread-safe, so every use of it holds the adapter's one lock
+//! trait for a document an engine opened (`RenderedDoc`), each whole page
+//! at the size its caller read of it, and what tests ask is asked of
+//! PDFium itself. PDFium is process-global and not thread-safe, so every
+//! use of it holds the adapter's one lock
 //! (`PdfiumBackend::lock`): the pool's worker and the threads that open
 //! an engine of their own (a print, an export) take turns. A scan for
 //! blank pages and Trim White's, like OCR, read pages through the pool.
@@ -39,7 +41,7 @@ pub struct PageIndex(pub u32);
 /// What to rasterize. Sizes are device pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Job {
-    /// The whole page, scaled to `width` wide (after `rotation`).
+    /// The whole page, scaled to `width` wide (after `rotation`): [`sized`].
     Page { width: u32, rotation: Rotation },
     /// The `w`×`h` region at (`x`, `y`) of the page scaled to
     /// `page_width`×`page_height` (after `rotation`). Lets a zoomed-in page
@@ -91,6 +93,20 @@ impl Job {
     }
 }
 
+/// A page of `size` points, as it shows before `rotation`, in pixels
+/// `width` wide once turned by it: what a [`Job::Page`] draws. The height
+/// is scaled in `f32` and rounded, and each side is at least 1. A width
+/// under a point scales as a point, so such a page comes out `width` times
+/// its height in points high.
+pub fn sized(size: PageSize, width: u32, rotation: Rotation) -> (u32, u32) {
+    let shown = size.rotated(rotation);
+    let w = width.max(1);
+    let h = ((w as f32) * shown.height / shown.width.max(1.0))
+        .round()
+        .max(1.0) as u32;
+    (w, h)
+}
+
 /// What a render draws beside the page's content (M10.5 §10.4): others'
 /// annotations (PDFium's `FPDF_ANNOT`), and the form's widgets, which
 /// PDFium draws only through `FPDF_FFLDraw`. With `annots` off and `forms`
@@ -102,8 +118,7 @@ pub struct Draw {
 }
 
 impl Draw {
-    /// Everything: what [`PdfiumEngine::render`](pdfium::PdfiumEngine::render)
-    /// draws.
+    /// Everything.
     pub const ALL: Draw = Draw {
         annots: true,
         forms: true,
@@ -433,7 +448,8 @@ pub mod pdfium {
         }
 
         /// Page `page`'s size in points, as PDFium shows it (its `/Rotate`
-        /// applied).
+        /// applied): for tests, beside the size sheaf reads
+        /// (`Source::page_size`, `DocState::engine_size`).
         pub fn page_size(&self, page: PageIndex) -> Result<PageSize> {
             let _pdfium = self.backend.lock();
             let r = self.document().pages().page_size(page.0 as i32)?;
@@ -460,7 +476,8 @@ pub mod pdfium {
                 .count())
         }
 
-        /// The page's text in reading order, as the engine extracts it.
+        /// The page's text in reading order, as the engine extracts it:
+        /// for tests, beside the text sheaf reads (`Source::text_page`).
         pub fn page_text(&self, page: PageIndex) -> Result<String> {
             let _pdfium = self.backend.lock();
             let p = self.document().pages().get(page.0 as i32)?;
@@ -512,8 +529,8 @@ pub mod pdfium {
             Ok(out)
         }
 
-        /// Page `page` drawn as `job` asks, with everything beside its
-        /// content ([`Draw::ALL`]).
+        /// Page `page` drawn as `job` asks at the size PDFium gives it, with
+        /// everything beside its content ([`Draw::ALL`]): for tests.
         pub fn render(&self, page: PageIndex, job: Job, format: PixelFormat) -> Result<Raster> {
             self.render_with(page, job, format, Draw::ALL)
         }
@@ -536,8 +553,24 @@ pub mod pdfium {
             )
         }
 
-        /// Page `page` drawn as [`render`](Self::render) draws it, with only
-        /// what `draw` asks for beside its content.
+        /// Page `page`, `size` points as it shows here (its own `/Rotate`
+        /// applied), drawn as `job` asks with what `draw` asks beside its
+        /// content. How sheaf draws: `size` is its own reading of the page,
+        /// so PDFium is asked for pixels alone. It sizes a [`Job::Page`]
+        /// ([`sized`]); a [`Job::Tile`] has its page's pixels already.
+        pub fn draw(
+            &self,
+            page: PageIndex,
+            size: PageSize,
+            job: Job,
+            format: PixelFormat,
+            draw: Draw,
+        ) -> Result<Raster> {
+            self.drawn(page, Tile::of(job, || Ok(size))?, draw, WHITE, format)
+        }
+
+        /// [`draw`](Self::draw) of a page at the size PDFium gives it: for
+        /// tests, what sheaf's own sizes are held to.
         pub fn render_with(
             &self,
             page: PageIndex,
@@ -545,27 +578,7 @@ pub mod pdfium {
             format: PixelFormat,
             draw: Draw,
         ) -> Result<Raster> {
-            let tile = match job {
-                // The whole page, sized here: the tile of it that is all
-                // of it.
-                Job::Page { width, rotation } => {
-                    Tile::whole(self.sized(page, width, rotation)?, rotation)
-                }
-                Job::Tile {
-                    page_width,
-                    page_height,
-                    x,
-                    y,
-                    w,
-                    h,
-                    rotation,
-                } => Tile {
-                    page: (page_width.max(1), page_height.max(1)),
-                    at: (x, y),
-                    size: (w.max(1), h.max(1)),
-                    rotation,
-                },
-            };
+            let tile = Tile::of(job, || self.page_size(page))?;
             self.drawn(page, tile, draw, WHITE, format)
         }
 
@@ -586,27 +599,17 @@ pub mod pdfium {
             Ok(self.document().save_to_bytes()?)
         }
 
-        /// A page `width` pixels wide, RGBA, transparent where nothing is
-        /// drawn: a stamp's picture, to lay over another page.
-        pub fn render_transparent(&self, page: PageIndex, width: u32) -> Result<Raster> {
-            let size = self.sized(page, width, Rotation::R0)?;
-            let tile = Tile::whole(size, Rotation::R0);
+        /// A page, `size` points as it shows here, `width` pixels wide,
+        /// RGBA, transparent where nothing is drawn: a stamp's picture, to
+        /// lay over another page.
+        pub fn render_transparent(
+            &self,
+            page: PageIndex,
+            size: PageSize,
+            width: u32,
+        ) -> Result<Raster> {
+            let tile = Tile::whole(sized(size, width, Rotation::R0), Rotation::R0);
             self.drawn(page, tile, Draw::ALL, CLEAR, PixelFormat::Rgba)
-        }
-
-        /// Page `page`'s size in pixels `width` wide once turned by
-        /// `rotation`, as sheaf has always sized a whole page: PDFium's
-        /// size of it (as it shows, its `/Rotate` applied), turned, the
-        /// height scaled in `f32` and rounded, each side at least 1. A
-        /// width under a point scales as a point, so such a page comes out
-        /// `width` times its height in points high.
-        fn sized(&self, page: PageIndex, width: u32, rotation: Rotation) -> Result<(u32, u32)> {
-            let shown = self.page_size(page)?.rotated(rotation);
-            let w = width.max(1);
-            let h = ((w as f32) * shown.height / shown.width.max(1.0))
-                .round()
-                .max(1.0) as u32;
-            Ok((w, h))
         }
 
         /// `tile` of page `page` drawn by the family's PDFium adapter, with
@@ -681,6 +684,30 @@ pub mod pdfium {
     }
 
     impl Tile {
+        /// What `job` draws, a whole page's `size` in points asked for only
+        /// where it's needed.
+        fn of(job: Job, size: impl FnOnce() -> Result<PageSize>) -> Result<Tile> {
+            Ok(match job {
+                Job::Page { width, rotation } => {
+                    Tile::whole(sized(size()?, width, rotation), rotation)
+                }
+                Job::Tile {
+                    page_width,
+                    page_height,
+                    x,
+                    y,
+                    w,
+                    h,
+                    rotation,
+                } => Tile {
+                    page: (page_width.max(1), page_height.max(1)),
+                    at: (x, y),
+                    size: (w.max(1), h.max(1)),
+                    rotation,
+                },
+            })
+        }
+
         /// A whole page `size` pixels once turned by `rotation`.
         fn whole(size: (u32, u32), rotation: Rotation) -> Tile {
             Tile {

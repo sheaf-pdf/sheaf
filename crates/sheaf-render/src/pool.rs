@@ -69,6 +69,7 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::oneshot;
+use sheaf_edit::PageSize;
 use sheaf_image::raster::PixelFormat;
 
 use crate::pdfium::PdfiumEngine;
@@ -205,6 +206,11 @@ pub type Fallback<K> = Box<dyn FnOnce() -> Result<(Target<K>, PageIndex)> + Send
 pub struct Req<K> {
     pub target: Target<K>,
     pub page: PageIndex,
+    /// The page's size in points as it shows in its engine, its own
+    /// `/Rotate` applied, by its caller's reading of it: what a
+    /// [`Job::Page`] is sized by. The same page of the same engine has one
+    /// size, and so has the page `fallback` finds.
+    pub size: PageSize,
     pub job: Job,
     pub draw: Draw,
     pub format: PixelFormat,
@@ -586,7 +592,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
         let t = Instant::now();
         let raster = slot
             .engine
-            .render_with(req.page, req.job, req.format, req.draw);
+            .draw(req.page, req.size, req.job, req.format, req.draw);
         let render_time = t.elapsed();
         slot.pages.insert(req.page.0);
         self.settle(req.target.budget);

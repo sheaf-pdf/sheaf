@@ -30,6 +30,11 @@
 //!   the page left alone reads the same from its source and its delta
 //!   ([`common::read_apart`]).
 //!
+//! - **The size** (M18 slice 27) of each of those pages, as `Views` asks for
+//!   it drawn ([`DocState::engine_size`]): it's to the bit what PDFium says
+//!   of the page in its realization, so a whole page comes out as large as
+//!   when PDFium was asked.
+//!
 //! The field's value is a text field's (M10 slice 6): its widget's
 //! appearance is made anew, so its pages are realized, and drawn from the
 //! form the Rewrite writes too, its `/V` the model's as the Rewrite's is
@@ -69,10 +74,10 @@ use sheaf_doc::serialize::crypt::Crypt;
 use sheaf_doc::text_layer::from_engine;
 use sheaf_doc::tx::fixture as fx;
 use sheaf_doc::{Actor, Box2, DocState, Document, EditError, OcrWord, PageId};
-use sheaf_edit::{BatesSpec, Z};
+use sheaf_edit::{BatesSpec, PageSize, Rotation, Z};
 use sheaf_ops::NoProgress;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
-use sheaf_render::{PageIndex, is_refused};
+use sheaf_render::{PageIndex, is_refused, sized};
 
 /// Renders are this wide, as the spikes' were.
 const WIDTH: u32 = 1024;
@@ -321,6 +326,10 @@ struct Outcome {
     read: usize,
     characters: usize,
     apart: Vec<String>,
+    /// Pages whose size was set beside PDFium's, and those of another size,
+    /// with both.
+    sized: usize,
+    missized: Vec<String>,
     /// Pages checked against the emission under each consumer's inputs
     /// (a page once for each), and those it disagrees on.
     checked: usize,
@@ -530,8 +539,18 @@ fn edit_and_check(d: &mut Document, tier: Tier, set: Set, out: &mut Outcome) -> 
     let left = order.iter().copied().find(|p| !edited.contains(p));
     for page in edited.iter().copied().chain(left) {
         let (view, engine) = engine_of(&realizer, &st, page, &inputs)?;
-        let ours = engine.render_appearances(PageIndex(view.index), WIDTH)?;
         let at = st.pos_of(page).expect("a page") as u32;
+        // Before the flatten below, which writes the page's boxes anew.
+        out.sized += 1;
+        let (size, pdfium) = (
+            st.engine_size(page).expect("a page"),
+            engine.page_size(PageIndex(view.index))?,
+        );
+        if let Some(how) = missized(size, pdfium) {
+            out.missized
+                .push(format!("page {at} ({:?}), {how}", view.engine));
+        }
+        let ours = engine.render_appearances(PageIndex(view.index), WIDTH)?;
         for inputs in [&inputs, &ViewInputs::plugin_text()] {
             let (characters, apart) = common::read_apart(&realizer, &st, page, inputs)?;
             out.read += 1;
@@ -563,6 +582,24 @@ fn edit_and_check(d: &mut Document, tier: Tier, set: Set, out: &mut Outcome) -> 
     Ok(())
 }
 
+/// How a page `ours` points large by sheaf differs from its size by PDFium,
+/// `theirs`, in any bit: both, and the pixels each makes of a page 320 and
+/// 1,024 wide, turned a quarter or not.
+fn missized(ours: PageSize, theirs: PageSize) -> Option<String> {
+    let bits = |s: PageSize| (s.width.to_bits(), s.height.to_bits());
+    if bits(ours) == bits(theirs) {
+        return None;
+    }
+    let pixels = |s| {
+        [Rotation::R0, Rotation::R90].map(|turn| [320, 1024].map(|width| sized(s, width, turn)))
+    };
+    Some(format!(
+        "{ours:?} by sheaf, {theirs:?} by PDFium: {:?} px, PDFium's {:?}",
+        pixels(ours),
+        pixels(theirs)
+    ))
+}
+
 /// Every page of every file, under each consumer's inputs: the model of
 /// an untouched page agrees with the emission.
 #[test]
@@ -581,7 +618,8 @@ fn the_predicate_agrees_on_every_scan() {
 
 /// Every file: its edited pages and one left alone render from their
 /// realizations as the Rewrite does, each within [`ANTI_ALIASING_PX`]
-/// pixels of it, and read as those realizations' bytes do; a base PDFium refuses (4422502's) draws every page from
+/// pixels of it, read as those realizations' bytes do, and are the size
+/// PDFium says; a base PDFium refuses (4422502's) draws every page from
 /// its group.
 #[test]
 #[ignore = "corpus tier: cargo test -p sheaf-ops --test realize_corpus -- --ignored --nocapture"]
@@ -623,8 +661,8 @@ fn run(tier: Tier, set: Set) {
     };
     // Per class: files, pages compared, differing past the allowance and
     // within it, pages checked, disagreeing, pages read both ways, their
-    // characters, and those read apart.
-    let mut classes: BTreeMap<&str, [usize; 9]> = BTreeMap::new();
+    // characters, those read apart, pages sized, and those of another size.
+    let mut classes: BTreeMap<&str, [usize; 11]> = BTreeMap::new();
     let mut picked: BTreeMap<&str, usize> = BTreeMap::new();
     let (mut unopened, mut failed, mut standalone, mut refused) = (0, 0, 0, 0);
     let (mut fields, mut comments, mut recognized) = (0, 0, 0);
@@ -642,7 +680,8 @@ fn run(tier: Tier, set: Set) {
             failed += 1;
             problems.push(format!("{}: {e}", pick.path));
         }
-        for d in (o.differing.iter()).chain(&o.disagreeing).chain(&o.apart) {
+        let texts_and_sizes = o.apart.iter().chain(&o.missized);
+        for d in (o.differing.iter().chain(&o.disagreeing)).chain(texts_and_sizes) {
             problems.push(format!("{}: {d}", pick.path));
         }
         for w in &o.within {
@@ -664,6 +703,8 @@ fn run(tier: Tier, set: Set) {
             counts[6] += o.read;
             counts[7] += o.characters;
             counts[8] += o.apart.len();
+            counts[9] += o.sized;
+            counts[10] += o.missized.len();
         }
     }
     eprintln!("{name}: {} files picked: {picked:?}", picks.len());
@@ -678,7 +719,7 @@ fn run(tier: Tier, set: Set) {
     );
     for (class, counts) in &classes {
         let [files, compared, differing, within, checked, disagreeing, ..] = counts;
-        let [.., read, characters, apart] = counts;
+        let [.., read, characters, apart, sized, missized] = counts;
         match tier {
             Tier::Predicate => eprintln!(
                 "{name}: {class}: {files} files, the model disagrees on {disagreeing} of \
@@ -693,6 +734,10 @@ fn run(tier: Tier, set: Set) {
                 eprintln!(
                     "{name}: {class}: {apart} of {read} readings of a realized page's text, \
                      {characters} characters, differ from its bytes'"
+                );
+                eprintln!(
+                    "{name}: {class}: {missized} of {sized} realized pages are another size \
+                     than PDFium's"
                 );
             }
         }

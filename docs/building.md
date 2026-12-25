@@ -44,8 +44,8 @@ run that way may draw otherwise, and the log's `PDFium: bound …` line (at
 directory's library and no other. What sheaf-render binds is the
 process's one PDFium: it hands the binding to the family's adapter
 (`sheaf_render::pdfium::backend()`), which draws every page, and every
-call into PDFium, the adapter's and sheaf's own (the form's type, an
-export's text, the tests'), holds the adapter's one lock.
+call into PDFium, the adapter's and sheaf's own (the tests': a page's
+size and text, the form's type), holds the adapter's one lock.
 
 **Standard operations** are in the `justfile` (`cargo install just`; `just`
 lists them):

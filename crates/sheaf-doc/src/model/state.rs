@@ -10,7 +10,7 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use im::Vector;
-use sheaf_edit::{Rotation, Z};
+use sheaf_edit::{PageSize, Rotation, Z};
 
 use super::{
     AnnotBody, AnnotRec, Bookmark, FieldNode, Foreign, FormDoc, FormRef, GenId, Generator, Mark,
@@ -750,6 +750,19 @@ impl DocState {
                 .rotate
                 .minus(base.src.geom(base.index).rotate),
         )
+    }
+
+    /// Page `id`'s size as it shows in the engine that draws it: its boxes
+    /// as they are now, under its source page's own `/Rotate`, which is
+    /// what [`render_delta`](Self::render_delta) turns it from. What a
+    /// render of the whole page is sized by.
+    pub fn engine_size(&self, id: PageId) -> Option<PageSize> {
+        let base = &self.def(id)?.base;
+        let geom = Geom {
+            rotate: base.src.geom(base.index).rotate,
+            ..**self.geom(id)?
+        };
+        Some(geom.shown())
     }
 
     /// The page labels, each range by the page it starts at.

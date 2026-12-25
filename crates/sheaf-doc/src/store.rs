@@ -69,6 +69,11 @@ impl BlobKind {
         BlobKind::memory(MemoryKind::Library)
     }
 
+    /// A print file, read back to print or export its pages.
+    pub fn printed() -> BlobKind {
+        BlobKind::memory(MemoryKind::Printed)
+    }
+
     /// Comments to read or write as data (`exchange::Comments`), opened
     /// with `password`: another PDF's, or a PDF of no pages made of a data
     /// file's or of a document's.
@@ -125,6 +130,11 @@ pub enum MemoryKind {
     Images,
     /// A comment summary's pages (sheaf-ops' `comments::summary`).
     Summary,
+    /// The print file of a document's pages
+    /// ([`export::printed`](crate::export::printed)), read back for their
+    /// sizes and text ([`export::read_printed`](crate::export::read_printed)).
+    /// Opened in a store of its own, and never a document's pages.
+    Printed,
     /// Comments as dictionaries, read or gathered to be written as data
     /// ([`exchange::Comments`]): a PDF of no pages made of an FDF or XFDF
     /// file's, or of a document's, or another PDF, read for its comments.

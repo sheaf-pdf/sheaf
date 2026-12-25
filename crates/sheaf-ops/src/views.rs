@@ -7,9 +7,11 @@
 //! what the inputs draw, and hands the pool a way to open the engine: a
 //! source's bytes, or the realizer's overlay of the state the page was
 //! viewed in; [`Views::draw`] draws a view the caller holds, by a job as
-//! its engine draws the page. A page's text is read from the objects the
-//! same realizer draws it with ([`crate::text`]), so the screen, the file
-//! and the text agree; it asks no engine.
+//! its engine draws the page. A whole page is sized by the document's own
+//! geometry ([`DocState::engine_size`]), never by its engine. A page's text
+//! is read from the objects the same realizer draws it with
+//! ([`crate::text`]), so the screen, the file and the text agree; it asks no
+//! engine.
 //!
 //! A source whose bytes PDFium refuses has no base engine: the pool tells
 //! the source when an engine over its bytes fails to open so (its base
@@ -115,9 +117,11 @@ impl Views {
         budget: Budget,
     ) -> Result<oneshot::Receiver<Result<Rendered>>> {
         let (target, index, fallback) = self.locate(st, page, view, inputs, budget)?;
+        let size = st.engine_size(page).context("a page of the document")?;
         Ok(self.pool.render(Req {
             target,
             page: index,
+            size,
             job,
             draw: Draw {
                 annots: view.annots,
@@ -152,8 +156,8 @@ impl Views {
     /// For a page viewed on an engine over its source's bytes
     /// ([`over_source`]), where it's read from should PDFium refuse them:
     /// its view found again, once the pool has told the source, which is
-    /// its group's. A render's job is the same, a view's turn being the
-    /// page's from its base page either way.
+    /// its group's. A render's job and the page's size are the same, a
+    /// view's turn being the page's from its base page either way.
     fn fallback(
         &self,
         st: &DocState,
