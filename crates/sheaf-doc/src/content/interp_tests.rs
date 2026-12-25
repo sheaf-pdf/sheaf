@@ -1146,9 +1146,9 @@ fn gone() -> crate::pdf::Error {
     crate::pdf::Error::IO(std::io::Error::other("the source went away"))
 }
 
-/// The form an error says couldn't be read: a form whose stream doesn't
-/// decode, pdf-gfx's error, or a damaged object content that draws forms
-/// isn't read through, sheaf's.
+/// The form an error says couldn't be read: one whose stream passes a cap,
+/// pdf-gfx's error, or one the file broke, or another damaged object, which
+/// content that draws forms isn't read through, sheaf's.
 fn unread_form(e: &Error) -> Option<ObjectId> {
     match e {
         Error::Gfx(GfxError::FormStream { form, .. }) => Some(*form),

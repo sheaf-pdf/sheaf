@@ -151,7 +151,11 @@ fn balance(pdf: &Pdf, page: ObjectId) -> Balance {
     let mut budget = Limits::DEFAULT.content.bounds().budget();
     let ends = crate::pdf::content::CodedEnds::default();
     let content = Concat::new(&streams);
-    crate::content::balance(&content, &ResCx::default(), ends, &mut budget).unwrap()
+    let mut balance =
+        crate::content::balance(&content, &ResCx::default(), ends, &mut budget).unwrap();
+    // How high it goes isn't asked.
+    balance.max_prefix = 0;
+    balance
 }
 
 /// A watermark on every page of a file whose pages are alike is one block
