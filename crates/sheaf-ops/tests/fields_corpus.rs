@@ -124,7 +124,7 @@ const ROWS: &str = "SHEAF_FIELDS_ROWS";
 const MAKING_WIDTH: u32 = 16;
 
 /// Each class of rows past [`TOLERANCE`] ([`class`]), and how many widgets
-/// it holds over the whole corpus: 13,253 of the 227,812 compared
+/// it holds over the whole corpus: 13,244 of the 227,812 compared
 /// ([`TOTALS`]), PDFium chromium/8125's appearances beside sheaf's.
 const CLASSES: &[(&str, usize)] = &[
     (FALLBACK, 4538),
@@ -146,7 +146,6 @@ const CLASSES: &[(&str, usize)] = &[
     (FRACTION, 68),
     (CLIP, 50),
     (BEVEL_CMYK, 14),
-    (EURO, 9),
     (RECODED, 4),
     (FEWER, 4),
     (BORDER_ARRAY, 4),
@@ -313,13 +312,6 @@ const OTHER_FIELD: &str = "PDFium shows another field's value";
 /// the color and moves black halfway to full; PDFium halves it (pdf-forms'
 /// stated `ap-border-beveled-colors`).
 const BEVEL_CMYK: &str = "beveled over CMYK: the dark band";
-/// The same glyphs, a centered line set further left or a line broken a
-/// word sooner: a euro sign in a standard 14 font drawn without a program
-/// or `/Widths`, which pdf-forms measures by Adobe's metrics (556 a
-/// thousand in Helvetica) and PDFium by the face it draws in (667, and 722
-/// in Helvetica-Bold and Times, whose metrics have 556 and 500): pdf-fonts
-/// says its width is guessed (`Font::width_guessed`).
-const EURO: &str = "a euro sign: PDFium's width";
 /// Drawn alike, each glyph, path and clip within 0.001 pt, and another
 /// made widget whose box meets this one's differs itself, and draws here.
 const ALIKE_BESIDE: &str = "alike within 0.001 pt, beside a widget that differs";
@@ -350,15 +342,6 @@ const ALIKE: &str = "alike within 0.001 pt, a glyph a pixel apart";
 /// (pdf-forms' stated `forms-ap clip`).
 const CLIP: &str = "clip: sheaf's always, PDFium's where text passes";
 
-/// The glyph a drawing's difference starts at and how far it moved, where
-/// [`drawn::alike`] says one moved.
-fn moved(drawn: &str) -> Option<(usize, f32, f32)> {
-    let rest = drawn.strip_prefix("glyph")?;
-    let (i, rest) = rest.split_once(":moved:")?;
-    let (dx, dy) = rest.split_once(',')?;
-    Some((i.parse().ok()?, dx.parse().ok()?, dy.parse().ok()?))
-}
-
 /// A row's class: what its difference from PDFium's is, by its facts, the
 /// first of these that holds. None for a row no class explains, which
 /// fails.
@@ -366,7 +349,6 @@ fn class(f: &Facts) -> Option<&'static str> {
     let cut_at = |n: i64| f.text_vs == format!("cut:{n}");
     let cjk = f.kind.starts_with("Type0(") && f.kind.ends_with("/None");
     let alike = f.drawn == "alike";
-    let moved = moved(&f.drawn);
     let painted = f.drawn.starts_with("paint") && f.drawn.ends_with(":color");
     let own_font = ["DroidSansFallback", "ChromeSansMM", "NotoSansMono"]
         .iter()
@@ -384,7 +366,6 @@ fn class(f: &Facts) -> Option<&'static str> {
         _ if f.text_vs == "fewer" && !f.ascii => FEWER,
         _ if f.text_vs == "other" => OTHER_FIELD,
         _ if painted && f.border.1 == 'B' && f.bg == "cmyk" => BEVEL_CMYK,
-        _ if f.euro && f.kind == "Type1/None" && f.text_vs == "same" && moved.is_some() => EURO,
         _ if alike && f.overlap_differs => ALIKE_BESIDE,
         _ if alike && f.edge_only => ALIKE_EDGE,
         _ if alike => ALIKE,
@@ -432,11 +413,9 @@ struct Facts {
     /// where PDFium made no appearance.
     ours_tf: String,
     pdfium_tf: String,
-    /// The sample's length, in characters, whether it's ASCII, and whether
-    /// it holds a euro sign.
+    /// The sample's length, in characters, and whether it's ASCII.
     chars: usize,
     ascii: bool,
-    euro: bool,
     /// Whether the two forms draw alike within a rounding
     /// ([`drawn::alike`]): `alike`, or the first thing that differs.
     drawn: String,
@@ -488,7 +467,7 @@ impl std::fmt::Display for Facts {
             f,
             "font={} kind={} da={} ff={:x} q={} maxlen={} w={} h={} r={} bw={} bs={} dash={} \
              bg={} bc={} size={} ovf={} fallback={} ours.tf={} pdfium.tf={} chars={} ascii={} \
-             euro={} drawn={} frame={} \
+             drawn={} frame={} \
              nameless={} f={} overlaps={} overlap_differs={} text={} wmaxlen={} border_array={} \
              ft_up={} auto={} edge_only={} levels={} recoded={}",
             self.font,
@@ -516,7 +495,6 @@ impl std::fmt::Display for Facts {
             self.pdfium_tf,
             self.chars,
             u8::from(self.ascii),
-            u8::from(self.euro),
             self.drawn,
             self.frame,
             u8::from(self.nameless),
@@ -1563,7 +1541,6 @@ fn facts_of(w: &Filled, saved: &Pdf, copy: &Pdf) -> Facts {
         pdfium_tf,
         chars: w.look.text.chars().count(),
         ascii: w.look.text.is_ascii(),
-        euro: w.look.text.contains('€'),
         drawn: alike,
         recoded,
         frame,
