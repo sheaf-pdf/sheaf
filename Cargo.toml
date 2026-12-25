@@ -103,28 +103,36 @@ pdf-content-streams = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = 
 # (`embed`).
 pdf-fonts = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["programs", "predefined-cmaps", "embed"] }
 pdf-gfx = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["text-layout", "embed"] }
-# Without its defaults too: `programs` would turn pdf-gfx's on, under the
-# interpreter; `text-layout` is pdf-gfx's, which sheaf takes already.
+# Without its defaults too, though `programs`, the one it leaves out, would
+# change nothing: it gates code in pdf-fonts alone, where it's on above, and
+# pdf-gfx, pdf-annots, pdf-forms and pdf-raster only pass it down.
+# `text-layout` is pdf-gfx's, which sheaf takes already.
 pdf-annots = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["text-layout"] }
-# And pdf-forms, for its text fields' appearances: `programs` would turn
-# pdf-gfx's on, as pdf-annots' would; `text-layout`, which makes them, is
-# pdf-annots' and pdf-gfx's, which sheaf takes already; `embed` draws a
-# value in its field's font and the fallback font for what that can't.
+# And pdf-forms, for its text fields' appearances, `programs` left out as
+# pdf-annots' is; `text-layout`, which makes them, is pdf-annots' and
+# pdf-gfx's, which sheaf takes already; `embed` draws a value in its
+# field's font and the fallback font for what that can't.
 pdf-forms = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["text-layout", "embed"] }
 # And pdf-semantics, for the common structures sheaf reads and writes
 # (the page tree's walk, name and number trees, XMP's conformance claims,
 # the date a mark is made at): without its defaults, as the family's own
 # crates take it, but with `clock`, for that date.
 pdf-semantics = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["clock"] }
-# And pdfs, for its render backends' trait and its PDFium adapter (M18
-# slice 25), behind sheaf-doc's `render` feature: sheaf-render's engines
-# are the adapter's documents, drawn through the trait, and asked for
-# pixels alone (M18 slice 27): only tests ask PDFium for more, under the
-# adapter's one lock. `pdfium` brings
-# pdf-raster's options and pixmaps, and pdf-images under them. Without its
-# defaults: they would turn `programs` on under sheaf's interpreter (as
-# pdf-annots' would) and pdf-color's `icc`. (Not the `pdfium` crate of
-# newinnovations, which is GPL-3.)
+# And pdfs, for its render backends' trait, its PDFium adapter (M18 slice
+# 25) and its pure-Rust backend over pdf-raster (M18 slice 28), behind
+# sheaf-doc's `render` feature: sheaf-render's engines are the backends'
+# documents, drawn through the trait, and asked for pixels alone (M18 slice
+# 27): only tests ask PDFium for more, under the adapter's one lock.
+# `pdfium` is the adapter. With its
+# defaults: pdf-raster-oracle, below, takes pdfs with them, and Cargo joins
+# a build's features, so the engine sheaf ships is the one its tests ran
+# only if both have them. What they turn on that sheaf's own list doesn't
+# reaches the pure-Rust engine alone: pdf-color's `icc` (a colour by its ICC
+# profile, through moxcms), pdf-raster's `text-layout` (the appearance of a
+# widget or a FreeText mark that has none), and pdfs' own text and embedding
+# calls, which sheaf doesn't make. pdf-gfx's `programs` comes on with them,
+# and changes nothing under sheaf's interpreter (above). (Not the `pdfium`
+# crate of newinnovations, which is GPL-3.)
 # PDFium is one build, chromium/8125. pdfs binds it through pdfium-render,
 # pinned exactly (`=0.9.6`; `thread_safe`, so the bindings are Send +
 # Sync), with that build's API named by its `pdfium_8125` feature, and a
@@ -134,7 +142,11 @@ pdf-semantics = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main"
 # and the fetched library to one number. Cargo gives every crate one
 # pdfium-render with their features joined, so no crate of sheaf's names
 # it, nor another build's feature.
-pdfs = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["pdfium"] }
+pdfs = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", features = ["pdfium"] }
+# And pdf-raster-oracle, for its rubric, which scores two pictures of a page
+# against each other: for tests, behind sheaf-doc's `rubric` feature, which
+# no binary sheaf ships turns on (`just boundaries` holds that).
+pdf-raster-oracle = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main" }
 
 # The "Optional Dependency Patches" of the gpui repository's README at the
 # release's tag: fixes in Zed's forks that no release GPUI can use has yet.

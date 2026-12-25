@@ -27,9 +27,12 @@ Rules for an oracle:
   but what it answers as an oracle (a page's text, characters and size, a
   document's kind of form, its appearances flattened, its own save) is
   `crates/sheaf-render/src/pdfium/oracle.rs`, behind sheaf-render's
-  feature `oracle`. Only dev-dependencies turn it on, sheaf-render's on
-  itself among them, so `cargo test` needs no flag; `just boundaries` and
-  `just clippy` check that the shipped binaries build without it.
+  feature `oracle`. The PDF family's rubric, which scores two pictures of
+  a page against each other (pdf-raster-oracle, through
+  `sheaf_doc::pdf::render::rubric`), is behind it too. Only
+  dev-dependencies turn it on, sheaf-render's on itself among them, so
+  `cargo test` needs no flag; `just boundaries` and `just clippy` check
+  that the shipped binaries build without it.
 
 ## In use
 
