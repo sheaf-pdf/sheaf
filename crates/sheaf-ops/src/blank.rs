@@ -18,7 +18,7 @@
 //! recognized text, saved or not, which is the page's too, and its pixels
 //! without, recognized text being invisible. An edited, inserted or
 //! duplicated page is drawn from its realization, and so is every page of
-//! a source PDFium refuses; text is read without an engine ([`Text`]).
+//! a source the engine refuses; text is read without an engine ([`Text`]).
 //! The engines that draw open in the background's budget, so a search never closes
 //! one the screen shows.
 

@@ -1,8 +1,8 @@
 //! Windows printing through GDI. The printer's driver settings (paper,
 //! orientation, copies, duplex) go in its DEVMODE; each page of the
 //! print PDF, opened from memory, is placed by the size sheaf reads of it
-//! ([`crate::place`]), rasterized by PDFium at the device's resolution, in
-//! bands, and blitted there.
+//! ([`crate::place`]), rasterized by the engine asked for at the device's
+//! resolution, in bands, and blitted there.
 
 use std::sync::Arc;
 
@@ -213,9 +213,9 @@ fn devmode(name: &str) -> Option<DevMode> {
     }
 }
 
-pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
+pub fn submit(job: &JobSettings, pdf: Arc<[u8]>, engine: RenderEngine) -> Result<String> {
     let src = read_printed(pdf).context("reading the print file")?;
-    let pages = Pictures::of(src, RenderEngine::Pdfium)?;
+    let pages = Pictures::of(src, engine)?;
     if pages.page_count() == 0 {
         bail!("nothing to print");
     }

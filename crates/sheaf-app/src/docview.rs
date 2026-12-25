@@ -597,12 +597,23 @@ impl Doc {
 }
 
 /// The process's engine pool (M10.5 §10.3): every document's pages render
-/// on its one worker, started with the first document.
+/// on its one worker, started with the first document, in the engine the
+/// settings chose as sheaf started.
 pub(crate) fn engines() -> EnginePool<EngineKey> {
     static POOL: OnceLock<EnginePool<EngineKey>> = OnceLock::new();
-    let pool = POOL
-        .get_or_init(|| EnginePool::new(RenderEngine::Pdfium).expect("the render thread starts"));
+    let pool = POOL.get_or_init(|| {
+        EnginePool::new(crate::prefs::render_engine()).expect("the render thread starts")
+    });
     pool.clone()
+}
+
+/// What a document's notice says where `engine` refused its file.
+fn refused(engine: RenderEngine) -> String {
+    let who = match engine {
+        RenderEngine::Pdfium => "PDFium",
+        RenderEngine::Rust => "The pure-Rust engine",
+    };
+    format!("{who} can't read this file as saved, so its pages are drawn from sheaf's copy")
 }
 
 /// What one surface showing a document (a pane, the thumbnail strip)
@@ -1383,7 +1394,7 @@ impl DocView {
 
     /// Open the primary file's base engine on the render worker, before the
     /// first page asks for it. That the engine didn't open is the
-    /// document's notice: its pages then draw nothing, unless PDFium
+    /// document's notice: its pages then draw nothing, unless it
     /// refused the file, whose pages are then drawn from sheaf's copy
     /// (`sheaf_ops::views`).
     fn open_base_engine(&mut self, cx: &mut Context<Self>) {
@@ -1414,11 +1425,7 @@ impl DocView {
                         }
                     }
                     Err(e) if is_refused(&e) => {
-                        doc.notice = Some(
-                            "PDFium can't read this file as saved, so its pages are drawn from \
-                             sheaf's copy"
-                                .into(),
-                        )
+                        doc.notice = Some(refused(crate::prefs::render_engine()))
                     }
                     Err(e) => doc.notice = Some(format!("The pages can't be drawn: {e:#}")),
                 }
@@ -4234,12 +4241,12 @@ impl DocView {
 /// there, so no file is written (M10.5 §10.6). What the spooler said.
 fn send_print(from: ExportFrom, req: &crate::print_dialog::PrintRequest) -> anyhow::Result<String> {
     let bytes = sheaf_doc::export::printed(from, &req.pages, req.markup, &sheaf_ops::NoProgress)?;
-    sheaf_print::submit(&req.job, bytes.into())
+    sheaf_print::submit(&req.job, bytes.into(), crate::prefs::render_engine())
 }
 
 /// Whether opening failed for a wrong or missing password, as the source's
-/// reader found: a file opens there, and PDFium opens it only to draw it
-/// (a password PDFium alone refused would be the document's notice).
+/// reader found: a file opens there, and an engine opens it only to draw it
+/// (a password the engine alone refused would be the document's notice).
 pub(crate) fn needs_password(e: &anyhow::Error) -> bool {
     sheaf_doc::source::OpenError::is_password(e)
 }
@@ -8795,6 +8802,7 @@ mod tests {
                             markup: true,
                             dpi: 36,
                             format,
+                            engine: RenderEngine::Pdfium,
                             dir: out.clone(),
                             stem: "print".into(),
                         };
@@ -8806,6 +8814,106 @@ mod tests {
                 });
                 ran.store(true, Ordering::Relaxed);
                 cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+            }
+        });
+        assert!(ran.load(Ordering::Relaxed));
+    }
+
+    /// `[render] engine` is the engine the app draws in, read once: in a
+    /// process of its own for each engine, started on a settings file that
+    /// names it, the pool draws a page as wide as that engine's does and
+    /// File > Export Pages' job exports one in it; and the file naming the
+    /// other from then on changes neither. The two engines' files are of
+    /// one size and not the same picture (Helvetica isn't embedded, so each
+    /// has its own), so each drew its own.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_settings_engine_draws_the_pages_and_the_exports() {
+        use crate::export_dialog::ExportSpec;
+        use crate::prefs;
+        use sheaf_ops::export::{ExportJob, Format};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let settings = |config: &Path, engine| {
+            let text = format!("[render]\nengine = \"{engine}\"\n");
+            std::fs::write(config.join(sheaf_ops::prefs::FILE), text).unwrap();
+        };
+        let Some(path) = std::env::var_os(ALONE).map(PathBuf::from) else {
+            let name = "docview::tests::the_settings_engine_draws_the_pages_and_the_exports";
+            let drawn = RenderEngine::ALL.map(|engine| {
+                let dir = tempfile::Builder::new().prefix("sheaf-").tempdir().unwrap();
+                let (path, config) = (dir.path().join("a.pdf"), dir.path().join("config"));
+                std::fs::write(&path, said(2)).unwrap();
+                std::fs::create_dir(&config).unwrap();
+                settings(&config, engine);
+                alone(name, &path, &[("SHEAF_CONFIG_DIR", &config)]);
+                let png = image::open(dir.path().join("out").join("a_Page_1.png"));
+                png.unwrap().to_rgb8()
+            });
+            let [pdfium, rust] = &drawn;
+            assert_eq!(pdfium.dimensions(), (612, 792));
+            assert_eq!(rust.dimensions(), (612, 792));
+            for picture in &drawn {
+                assert!(picture.pixels().any(|px| px.0 != [255; 3]), "inked");
+            }
+            assert!(pdfium != rust, "each engine drew its own");
+            return;
+        };
+        let config = sheaf_ops::dirs::config_dir();
+        let engine = sheaf_ops::prefs::load().0.render.engine;
+        let (model, _) = as_the_view_opens(&path, false).unwrap();
+        let out = path.with_file_name("out");
+        let ran = Arc::new(AtomicBool::new(false));
+        gpui_platform::headless().run({
+            let ran = ran.clone();
+            move |cx| {
+                prefs::init(cx);
+                assert_eq!(prefs::render_engine(), engine);
+                let other = match engine {
+                    RenderEngine::Pdfium => RenderEngine::Rust,
+                    RenderEngine::Rust => RenderEngine::Pdfium,
+                };
+                settings(&config, other);
+                prefs::reload_if_changed(cx);
+                assert_eq!(prefs::get(cx).render.engine, other);
+                assert_eq!(prefs::render_engine(), engine);
+                let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+                let width = match engine {
+                    RenderEngine::Pdfium => 1,
+                    RenderEngine::Rust => cores.min(4),
+                };
+                let view = view_of(model, &path, cx);
+                view.update(cx, |view, cx| {
+                    let doc = shown(view);
+                    assert_eq!(doc.views.pool().width(), width);
+                    let want = preview(&frame(doc), 0);
+                    let image = rendered(doc, want);
+                    let inked = image.raster.data.chunks(4).any(|px| px[..3] != [255; 3]);
+                    assert!(inked, "the page is drawn");
+                    let spec = ExportSpec {
+                        pages: vec![0],
+                        format: Format::Png,
+                        dpi: 72,
+                        markup: true,
+                    };
+                    let job = view.export_job(&spec).unwrap();
+                    assert_eq!(job.engine, engine);
+                    view.run_export(ExportJob { dir: out, ..job }, cx);
+                });
+                cx.spawn(async move |cx| {
+                    for _ in 0..1000 {
+                        if cx.update(|cx| view.read(cx).job.is_none()) {
+                            break;
+                        }
+                        let tick = std::time::Duration::from_millis(10);
+                        cx.background_executor().timer(tick).await;
+                    }
+                    let notice = cx.update(|cx| view.update(cx, |v, _| shown(v).notice.clone()));
+                    let notice = notice.expect("a notice");
+                    assert!(notice.starts_with("Exported 1 file to "), "{notice}");
+                    ran.store(true, Ordering::Relaxed);
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
             }
         });
         assert!(ran.load(Ordering::Relaxed));
@@ -9221,6 +9329,7 @@ mod tests {
                         cx.background_executor().timer(tick).await;
                     }
                     let notice = notice(cx).expect("a notice");
+                    assert_eq!(notice, refused(RenderEngine::Pdfium));
                     assert!(notice.contains("drawn from sheaf's copy"), "{notice}");
                     assert!(!notice.contains("don't work"), "{notice}");
                     let hits = found(&view, "page 1", cx).await;

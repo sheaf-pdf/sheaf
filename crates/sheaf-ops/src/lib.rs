@@ -26,8 +26,9 @@ pub mod text;
 pub mod views;
 
 pub use in_progress::{Cancelled, NoProgress, Progress, Snapshot as ProgressSnapshot, Tracker};
-/// What [`views::Views::start`] draws with, for the command line, which
-/// names sheaf-render nowhere else.
+/// What draws the pages: [`prefs::RenderPrefs`] and [`export::ExportJob`]
+/// name it, and [`views::Views::start`] takes it. Here for the command
+/// line, which names sheaf-render nowhere else.
 pub use sheaf_render::RenderEngine;
 
 /// Whether `e` is an op stopping because it was cancelled: [`Cancelled`],

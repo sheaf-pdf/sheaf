@@ -7,6 +7,8 @@ use clap::{Args, ValueEnum};
 use sheaf_ops::export::{ExportJob, Format, TiffMode, existing, stem_of};
 use sheaf_ops::session::Session;
 
+use crate::renderer::Renderer;
+
 #[derive(Args)]
 #[command(about = "Export pages as PNG, JPEG, TIFF or text")]
 pub struct ExportArgs {
@@ -41,6 +43,8 @@ pub struct ExportArgs {
     /// Replace files that are already there.
     #[arg(long)]
     force: bool,
+    #[command(flatten)]
+    renderer: Renderer,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -110,6 +114,7 @@ pub fn run(args: ExportArgs, quiet: bool) -> anyhow::Result<()> {
         markup: !args.no_markup && format != Format::Text,
         dpi: args.dpi,
         format,
+        engine: args.renderer.engine,
         dir,
         stem,
     };

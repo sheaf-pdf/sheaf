@@ -10,8 +10,8 @@ remembers for itself goes in a local state directory: `~/.local/state/sheaf`,
 - `settings.toml` — your preferences, edited by hand; there's no settings
   view yet. Edit > Open Settings File opens it, writing one with every
   setting explained if there isn't one. sheaf only reads it, again whenever a
-  window comes forward; a mistake shows in a banner with its line, and only
-  that setting falls back to its default.
+  window comes forward (`[render]` only as it starts); a mistake shows in a
+  banner with its line, and only that setting falls back to its default.
   - `[identity]`: `name` (the author of your comments and marks; your user
     name otherwise) and `initials`.
   - `[ocr]`: what the Recognize Text dialog doesn't choose:
@@ -21,6 +21,8 @@ remembers for itself goes in a local state directory: `~/.local/state/sheaf`,
   - `[stamps]`: `size` (how tall a stamp goes down, in points; 40), and
     `date_format` and `time_format` for dynamic stamps (strftime codes;
     `%m/%d/%Y` and `%-I:%M %p`).
+  - `[render]`: `engine`, what draws the pages: `"pdfium"` (the default) or
+    `"rust"`. See [The engine that draws](#the-engine-that-draws).
   - `[plugins.<id>]`: a plugin's own settings, whatever it documents; only
     that plugin reads them (as JSON, through API 0.4). A key its manifest
     doesn't name is pointed out in Plugins → Manage Plugins….
@@ -97,3 +99,44 @@ finished; the next launch offers each one back. Every sheaf keeps its
 own untitled documents' sidecars there, a second one started beside a
 running sheaf too, each claimed by its name while the document is open,
 so none is offered back while its sheaf still runs.
+
+## The engine that draws
+
+```toml
+[render]
+engine = "rust"
+```
+
+sheaf draws with **PDFium**, Chrome's engine, unless this names the other
+one: `"rust"`, an engine written in Rust (`pdf-raster`, of the `pdf-*`
+crates sheaf reads files with), which is there to be tried and compared. The
+engine draws the page view, thumbnails, print preview, exported pictures,
+stamps' pictures and, on Windows, what's printed; on Linux and macOS CUPS
+draws a print. sheaf reads the setting as it starts, so a change takes effect the
+next time it does. The command line reads no settings: there it's
+[`--renderer`](cli.md).
+
+What the Rust engine doesn't draw as the file asks:
+
+- **Fonts a file doesn't embed** are drawn in simple outlines of its own,
+  which cover Latin letters and ZapfDingbats' marks: the text is in its
+  place and readable, but not in its typeface, and other scripts and the
+  Symbol font aren't covered.
+- **Transparency groups** that are knockout, not isolated, or in a color
+  space other than sRGB are drawn as isolated sRGB groups, so blended colors
+  can differ.
+- **Mesh gradients** of Coons or tensor patches (shading types 6 and 7) are
+  left out, but for their background color.
+- **Overprint, transfer curves and halftones** aren't modeled.
+- **Form fields** whose file has no appearance for them, where none can be
+  made, are left blank.
+- **Tiling patterns** draw their cell at most 2,048 pixels a side, so a
+  large cell zoomed in is soft.
+- **A page that needs too much** isn't drawn at all: a page has 2 GB of
+  memory and a set amount of work to be drawn with.
+
+It draws up to four pages or tiles at once, each on a thread of its own,
+where PDFium draws one at a time. sheaf bounds the documents it keeps open
+by what they take in PDFium, so with the Rust engine it can use more memory.
+Text (selecting, finding, exporting it) is read by neither engine, so it's
+the same under both.

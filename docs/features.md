@@ -6,6 +6,7 @@ Legend: ✅ done · 🔨 in progress · 🎯 MVP · 📋 planned · ❓ undecide
 | Feature | Status |
 |---|---|
 | Open / render PDF (incl. encrypted, forms, large scans) | ✅ (password prompt pending) |
+| Drawing by a pure-Rust engine instead of PDFium | ✅ to try, off by default: `[render] engine` in `settings.toml`, `--renderer` on the command line; [what it doesn't draw](configuration.md#the-engine-that-draws) |
 | Continuous / single / facing page modes | ✅ View > Page Display: Single Page, Two-Up (each with Continuous), Show Cover Page |
 | Zoom (fit page / fit width / custom), rotate view | ✅ rotate view is display only (Ctrl+Shift+Plus/Minus) |
 | Thumbnails sidebar (lazy, virtualized) | ✅ |

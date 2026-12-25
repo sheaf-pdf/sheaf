@@ -8,13 +8,14 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 log.workspace = true
+# The engine a job is drawn in, where sheaf draws it (Windows).
+sheaf-render.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The print file's pages as sheaf reads them, for their sizes.
 sheaf-doc.workspace = true
 sheaf-image.workspace = true
 sheaf-edit.workspace = true
-sheaf-render.workspace = true
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

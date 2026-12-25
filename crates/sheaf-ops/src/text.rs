@@ -2,7 +2,7 @@
 //! it draws under the caller's inputs, read by the PDF family from the
 //! document's own objects ([`Realizer::page_text`]), so the screen, the
 //! file and the text agree, and no engine is opened or waited for. An
-//! untouched page's are its source page's, whether or not PDFium reads the
+//! untouched page's are its source page's, whether or not an engine reads the
 //! source; an edited, duplicated or cropped page's are what its
 //! realization would draw, an unsaved header or recognized text where the
 //! inputs draw them.

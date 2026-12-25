@@ -5,11 +5,12 @@
 //! writing a commented template first if there's none.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use gpui::{App, Global};
 use sheaf_ops::prefs::{self, Prefs, Problem};
+use sheaf_render::RenderEngine;
 
 /// Enough to tell that a file changed without reading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,12 +44,24 @@ fn read() -> (Prefs, Vec<Problem>) {
     (p, problems)
 }
 
+/// What `[render]` said as sheaf started ([`init`]).
+static ENGINE: OnceLock<RenderEngine> = OnceLock::new();
+
+/// The engine the process draws in, all of it: the pool, exports, printing
+/// and stamps' pictures. It's `[render] engine` as [`init`] read it, whatever
+/// the file says since: the pool is the process's, and its documents are
+/// open in one engine. PDFium where nothing was read.
+pub fn render_engine() -> RenderEngine {
+    ENGINE.get().copied().unwrap_or_default()
+}
+
 pub fn init(cx: &mut App) {
     let stamp = stamp(&prefs::path());
     let (p, problems) = read();
     for e in &problems {
         eprintln!("{}: {e}", prefs::FILE);
     }
+    ENGINE.get_or_init(|| p.render.engine);
     cx.set_global(Shared {
         prefs: Arc::new(p),
         problems,

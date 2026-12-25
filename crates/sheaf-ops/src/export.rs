@@ -2,9 +2,10 @@
 //! export`). The pages go through the same file printing makes
 //! (`sheaf_doc::export::printed`), so sheaf's own marks come out as they
 //! look. sheaf reads that file back (`read_printed`): a page's text is what
-//! the PDF family reads of what it shows, and a page's picture is PDFium's at the
-//! chosen resolution, sized by sheaf's reading of the page. PDFium opens
-//! the file for pictures alone. Each file is written durably.
+//! the PDF family reads of what it shows, and a page's picture is the job's
+//! engine's ([`ExportJob::engine`]) at the chosen resolution, sized by
+//! sheaf's reading of the page. The engine opens the file for pictures
+//! alone. Each file is written durably.
 
 use std::path::{Path, PathBuf};
 
@@ -64,6 +65,8 @@ pub struct ExportJob {
     pub markup: bool,
     pub dpi: u32,
     pub format: Format,
+    /// What draws the pictures; text needs none.
+    pub engine: RenderEngine,
     /// One file per page: `<dir>/<stem>_Page_<n>.<ext>`; for a
     /// single-file format, `<dir>/<stem>.<ext>`.
     pub dir: PathBuf,
@@ -97,7 +100,7 @@ pub fn run(from: &ExportFrom, job: &ExportJob, progress: &dyn Progress) -> Resul
         write_text(&src, &path, progress)?;
         return Ok(vec![path]);
     }
-    let pictures = Pictures::of(src, RenderEngine::Pdfium)?;
+    let pictures = Pictures::of(src, job.engine)?;
     if let Format::Tiff(mode) = job.format {
         let path = job.dir.join(format!("{}.tif", job.stem));
         write_tiff(&pictures, job.dpi, mode, &path, progress)?;
@@ -342,6 +345,7 @@ mod tests {
             markup: false,
             dpi: 72,
             format: Format::Png,
+            engine: RenderEngine::Pdfium,
             dir: dir.clone(),
             stem: "x".into(),
         };

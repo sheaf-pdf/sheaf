@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use anyhow::bail;
 use clap::{Args, ValueEnum};
 use sheaf_image::blank::Sensitivity;
-use sheaf_ops::RenderEngine;
 use sheaf_ops::blank::BlankParams;
 use sheaf_ops::export::stem_of;
 use sheaf_ops::session::Session;
 use sheaf_ops::views::Views;
 
 use crate::decide::Decisions;
+use crate::renderer::Renderer;
 
 #[derive(Args)]
 #[command(about = "Remove blank pages from a PDF")]
@@ -44,6 +44,8 @@ pub struct BlanksArgs {
     /// Replace files that are already there.
     #[arg(long)]
     force: bool,
+    #[command(flatten)]
+    renderer: Renderer,
     #[command(flatten)]
     decisions: Decisions,
 }
@@ -88,7 +90,7 @@ pub fn run(args: BlanksArgs, quiet: bool) -> anyhow::Result<()> {
         },
         keep_intentional: args.keep_intentional,
     };
-    let views = Views::start(RenderEngine::Pdfium)?;
+    let views = Views::start(args.renderer.engine)?;
     let found = crate::progress::run("looking", quiet, |p| {
         sheaf_ops::blank::find(&snap, &views, pages.as_deref(), params, p)
     })?;
