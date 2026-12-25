@@ -18,13 +18,13 @@
 //!   Rewrite pruned (delete pages, Rewrite, undo, save) are written only
 //!   by a Rewrite.
 //! - **Refused** ([`Refused`]) as well onto a file whose cross-reference
-//!   sections were rebuilt, or whose page tree can't be spliced, when a
-//!   primary object's number in it is another record's of that object,
-//!   which stays there (unless it's a page the closure renumbered), or the
-//!   record it is sits elsewhere in it, and when what it has names a page
-//!   that a copy's reference names another page by now, which the section
-//!   doesn't write again: the save is a Rewrite instead, or a signed
-//!   document asks first. A section that writes the catalog or the form's
+//!   sections were rebuilt or are as many as are read, or whose page tree
+//!   can't be spliced, when a primary object's number in it is another
+//!   record's of that object, which stays there (unless it's a page the
+//!   closure renumbered), or the record it is sits elsewhere in it, and
+//!   when what it has names a page that a copy's reference names another
+//!   page by now, which the section doesn't write again: the save is a
+//!   Rewrite instead, or a signed document asks first. A section that writes the catalog or the form's
 //!   dictionary of a file whose signatures hold, which none of them
 //!   allows, is refused too unless the reader chose to append anyway: the
 //!   plan judged the save within what they allow, and the save asks as it
@@ -93,10 +93,11 @@ pub struct NotInFile {
 /// instead ([`Refused::why`]), or a signed document asks first.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Refused {
-    /// The file's cross-reference sections were rebuilt to read it, its
-    /// page tree can't be spliced, too few object numbers are left past the
-    /// primary numbers the section names, or it would list more objects than
-    /// a file its size is read for ([`entries_read`]).
+    /// The file's cross-reference sections were rebuilt to read it, or are
+    /// as many as are read ([`SaveRecord::takes_updates`]), its page tree
+    /// can't be spliced, too few object numbers are left past the primary
+    /// numbers the section names, or it would list more objects than a file
+    /// its size is read for ([`entries_read`]).
     #[error("the saved file can't take an update: {0}")]
     Unsound(String),
     #[error(transparent)]
@@ -176,6 +177,9 @@ pub fn append(
     let record = &*saved.record;
     if !record.takes_updates() {
         let why = match record.knows_file() {
+            true if record.sound && record.xref.sections > 0 => {
+                "it has as many cross-reference sections as are read"
+            }
             true => "its cross-reference table was rebuilt to read it",
             false => "a recovery sidecar holds the whole document in its place",
         };

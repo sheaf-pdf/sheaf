@@ -96,7 +96,8 @@ pub enum Why {
     /// memory, or recovered without a record.
     NoSaveRecord,
     /// The saved file can't take an update: its cross-reference sections
-    /// had to be rebuilt to read it, or its page tree can't hold the pages.
+    /// had to be rebuilt to read it, or are as many as are read, or its page
+    /// tree can't hold the pages.
     BaseUnsound,
     /// What the save removes, which an Append would leave readable in the
     /// file's earlier revision (strict removal, M10.5 proposal 9).

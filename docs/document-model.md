@@ -3633,8 +3633,10 @@ about 21 ms, its fsyncs included.
   file, the path changed nothing by value and no recovered tail is
   pending, before `BaseUnsound`; then `BaseUnsound`
   (`SaveRecord::takes_updates`: a rebuilt cross-reference table, an
-  unsound base or a Full restore), `RecoveredRemovals` (until slice 17
-  a header and footer forced a Rewrite here, `LegacyHeaderFooter`),
+  unsound base, a Full restore, or as many cross-reference sections as are
+  read, less one for a `/Prev` that leads nowhere, which the reader counts
+  too), `RecoveredRemovals` (until slice 17 a header and footer forced a
+  Rewrite here, `LegacyHeaderFooter`),
   strict removal's `Removes` and `ReplacesText` (by
   `RemovedKind::is_text`: OCR layers and the header are text),
   `EarlierValues` (M10 slice 9: see Saving values), and
