@@ -132,11 +132,14 @@ const CLASSES: &[(&str, usize)] = &[
     // 8125, which writes their space as 0xA0.
     (ALIKE, 2923),
     (ALIKE_EDGE, 2145),
-    (CJK, 1865),
+    // 1,865 while pdf-fonts read a Japan1 font's halfwidth space as U+2002:
+    // two widgets of `forms/safedocs/0289616.pdf` took their space from the
+    // fallback font, and were TWO_FONTS'. Their own font draws it now.
+    (CJK, 1867),
     (ALIKE_BESIDE, 1100),
-    // 233 under chromium/7881: one of those widgets draws as PDFium's under
-    // 8125 (TWO_FONTS says which).
-    (TWO_FONTS, 232),
+    // One more under chromium/7881: that widget draws as PDFium's under 8125
+    // (TWO_FONTS says which).
+    (TWO_FONTS, 230),
     (OWN_FONT, 131),
     (WIDGET_MAX_LEN, 91),
     (NAMELESS, 71),
@@ -162,7 +165,7 @@ const TOTALS: Totals = Totals {
     fields: 220_981,
     filled: 229_351,
     made: 228_842,
-    two_fonts: 235,
+    two_fonts: 233,
     overlaid: 228_842,
     left: 6,
     pages: 8434,
@@ -205,7 +208,7 @@ const UNMADE: &[(&str, usize)] = &[
     // A box of no width or height (494 of them 0 by 0), in the file.
     ("no-box", 497),
     // A character of the field's own value neither its font nor the
-    // fallback font has (M10 slice 7, which draws 235 of the 247 that its
+    // fallback font has (M10 slice 7, which draws 233 of the 245 that its
     // font alone couldn't in two fonts): a control character, nine of them
     // U+007F DELETE and two in U+0000..U+000F; and one of the Private Use
     // Area, in U+F0D0..U+F0DF. The tier prints each's range of sixteen.
@@ -251,7 +254,7 @@ const TYPE_UP: &str = "type two levels up: PDFium makes none";
 /// fonts has no appearance of PDFium's to be held to (pdf-forms holds it
 /// so too): it's held by PDFium's text extraction of what sheaf writes
 /// (`fields.rs`).
-/// Three of the 235 drawn in two fonts draw as PDFium's: black text on a
+/// Three of the 233 drawn in two fonts draw as PDFium's: black text on a
 /// black `/MK /BG` (`forms/safedocs/0577838.pdf`), a zero width space
 /// past an overflowing box's clip (`0970197.pdf`), and, under chromium/8125,
 /// a line whose one character in the fallback font is past an overflowing
