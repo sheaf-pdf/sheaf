@@ -30,7 +30,7 @@
 use sheaf_doc::content::fixture::{self, FALLBACK_TEXT};
 use sheaf_doc::forms::fixture as forms;
 use sheaf_doc::geom::Affine;
-use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
+use sheaf_doc::pdf::{Dictionary, Document as Pdf, Object, Stream, dictionary};
 use sheaf_doc::text_layer::fixture as ocr;
 use sheaf_doc::{Box2, Glyph, PageChars, Rotation};
 use sheaf_render::PageIndex;
@@ -340,6 +340,37 @@ fn pdfium_s_boxes_break_lines_the_family_reads_whole() {
     );
 }
 
+/// [`drawing`]'s page with `streams` its `/Contents`, in their order, and
+/// `forms` its form XObjects, by name.
+fn drawing_streams(streams: Vec<Stream>, forms: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut pdf = Pdf::load_mem(&drawing(b"")).expect("the fixture");
+    let page = pdf.page_iter().next().expect("one page");
+    let streams: Vec<Object> = (streams.into_iter())
+        .map(|stream| pdf.add_object(stream).into())
+        .collect();
+    let mut xobjects = Dictionary::new();
+    for (name, content) in forms {
+        let form = dictionary! {
+            "Type" => Object::name("XObject"),
+            "Subtype" => Object::name("Form"),
+            "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        };
+        let form = pdf.add_object(Stream::new(form, content.to_vec()));
+        xobjects.set(*name, form);
+    }
+    let page = pdf.get_dictionary_mut(page).expect("its page");
+    page.set("Contents", streams);
+    let resources = page.get_mut(b"Resources").and_then(Object::as_dict_mut);
+    resources.expect("its resources").set("XObject", xobjects);
+    saved(pdf)
+}
+
+/// A stream drawing `text` from `y` up the page.
+fn drawn(text: &str, y: i32) -> Stream {
+    let content = format!("BT /F1 18 Tf 72 {y} Td ({text}) Tj ET ");
+    Stream::new(dictionary! {}, content.into_bytes())
+}
+
 /// A page is read past a content stream that doesn't decode, as PDFium
 /// reads it: its others have their text, and one with no other has none.
 #[test]
@@ -348,25 +379,71 @@ fn a_stream_that_doesn_t_decode_draws_nothing() {
         let flate = dictionary! { "Filter" => Object::name("FlateDecode") };
         Stream::new(flate, b"no zlib".to_vec())
     };
-    let drawn = |text: &str, y: i32| {
-        let content = format!("BT /F1 18 Tf 72 {y} Td ({text}) Tj ET");
-        Stream::new(dictionary! {}, content.into_bytes())
-    };
-    let page = |streams: Vec<Stream>| {
-        let mut pdf = Pdf::load_mem(&drawing(b"")).expect("the fixture");
-        let page = pdf.page_iter().next().expect("one page");
-        let streams: Vec<Object> = (streams.into_iter())
-            .map(|stream| pdf.add_object(stream).into())
-            .collect();
-        let page = pdf.get_dictionary_mut(page).expect("its page");
-        page.set("Contents", streams);
-        saved(pdf)
-    };
-    let several = page(vec![drawn("one", 500), broken(), drawn("two", 400)]);
-    for (bytes, want) in [(several, "one\ntwo"), (page(vec![broken()]), "")] {
+    let several = vec![drawn("one", 500), broken(), drawn("two", 400)];
+    let several = drawing_streams(several, &[]);
+    let alone = drawing_streams(vec![broken()], &[]);
+    for (bytes, want) in [(several, "one\ntwo"), (alone, "")] {
         for read in [family(&bytes), pdfium(&bytes)] {
             assert_eq!(read[0].text(0, read[0].len()), want);
         }
+    }
+}
+
+/// Content the file leaves open (a string, a hex string, an array or an
+/// inline image that doesn't end, as a stream cut short has, or one
+/// damaged where it still inflates) is read as far as it lexes, as PDFium
+/// reads it: the page has the text drawn before it, in whichever of its
+/// streams, and none after, the open string taking the rest; and a form
+/// left open ends alone, what's drawn after it read. So one such string
+/// doesn't cost a page its text, nor an export its document.
+#[test]
+fn content_left_open_is_read_as_far_as_it_lexes() {
+    let stream = |content: &[u8]| Stream::new(dictionary! {}, content.to_vec());
+    let open = "BT /F1 18 Tf 72 600 Td";
+    let one = |rest: &str| {
+        let cut = stream(format!("{open} {rest}").as_bytes());
+        drawing_streams(vec![drawn("kept", 700), cut], &[])
+    };
+    let junk = [
+        &b"\xff\xfe\x00\x9c ]] >> ) q\x01 "[..],
+        b"BT /F1 18 Tf 72 500 Td (still) Tj ET (open and (nested) on",
+    ]
+    .concat();
+    let form = b"BT /F1 18 Tf 72 500 Td (in the form) Tj ET BT (cut";
+    let pages = [
+        (one("(cut off mid str"), "kept"),
+        (one("<48656c6c"), "kept"),
+        (one("[(lost) 20 (too) Tj"), "kept"),
+        (one("ET BI /W 1 /H 1 /BPC 8 /CS /G ID x"), "kept"),
+        // A string the second stream leaves open takes the third with it.
+        (
+            drawing_streams(
+                vec![
+                    drawn("kept", 700),
+                    stream(format!("{open} (cut off mid str").as_bytes()),
+                    drawn("third", 400),
+                ],
+                &[],
+            ),
+            "kept",
+        ),
+        // Bytes that are no content, then text, then a string left open.
+        (
+            drawing_streams(vec![drawn("kept", 700), stream(&junk)], &[]),
+            "kept\nstill",
+        ),
+        (
+            drawing_streams(
+                vec![drawn("kept", 700), stream(b"/Fm1 Do "), drawn("after", 300)],
+                &[("Fm1", form)],
+            ),
+            "kept\nin the form\nafter",
+        ),
+    ];
+    for (at, (bytes, want)) in pages.iter().enumerate() {
+        let [ours, theirs] = [family(bytes), pdfium(bytes)];
+        assert_eq!(theirs[0].text(0, theirs[0].len()), *want, "PDFium, {at}");
+        assert_eq!(ours[0].text(0, ours[0].len()), *want, "the family, {at}");
     }
 }
 

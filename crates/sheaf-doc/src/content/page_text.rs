@@ -6,9 +6,10 @@
 //!
 //! It is read past damage, as PDFium reads it: what doesn't read draws
 //! nothing, a content stream of the page's among them, and the rest of the
-//! page has its text. So it's no reading to
-//! take text out by, which is [`interp`](super::interp)'s, and fails for
-//! a damaged object.
+//! page has its text; and content the file leaves open, a string or an
+//! inline image that doesn't end, is read as far as it lexes, the page's
+//! or a form's. So it's no reading to take text out by, which is
+//! [`interp`](super::interp)'s, and fails for a damaged object.
 //!
 //! [`PageChars::from_text_page`]: crate::PageChars::from_text_page
 
@@ -27,7 +28,8 @@ pub enum PageTextError {
     #[error(transparent)]
     Content(#[from] ContentFault),
     /// pdf-gfx stopped, and why: a cap, or an object the source can't read
-    /// for a reason that isn't the file's (I/O, a password).
+    /// for a reason that isn't the file's (I/O, a password). Content that
+    /// doesn't lex to its end is none: it's read as far as it lexes.
     #[error(transparent)]
     Gfx(#[from] gfx::Error),
 }

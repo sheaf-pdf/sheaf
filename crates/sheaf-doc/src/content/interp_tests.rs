@@ -1280,8 +1280,9 @@ fn a_font_whose_program_fails_by_io_stops_the_page() {
 
 /// A page's text is read past a form or a content stream the file has
 /// damaged, which draws nothing, where an interpretation that draws forms
-/// stops at the one and [`PageContent::read`] at the other; but not past
-/// one the source's I/O fails to read.
+/// stops at the one and [`PageContent::read`] at the other, and as far as
+/// content the file leaves open lexes; but not past one the source's I/O
+/// fails to read, nor a cap.
 ///
 /// [`PageContent::read`]: crate::content::PageContent::read
 #[test]
@@ -1334,6 +1335,26 @@ fn text_is_read_past_damage_alone() {
     let nothing = ObjectId::new(0, 0);
     let undecoded = read(&pdf, nothing, gone).expect("read past its data");
     assert_eq!(undecoded, without);
+
+    // A stream that decodes and is left open, a string that doesn't end,
+    // is read as far as it lexes: the page has the text before it. A cap
+    // passed is no damage of the file's, and fails the page.
+    let mut pdf = f.pdf.clone();
+    let open = pdf.add_object(Stream::new(dictionary! {}, b" BT (left open".to_vec()));
+    let deep = pdf.add_object(Stream::new(dictionary! {}, b"q ".repeat(600)));
+    let whole = |pdf: &Pdf, contents: &[ObjectId]| {
+        let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
+        page_text(pdf, contents, f.resources(), Rotation::R0, &lim, &fonts)
+    };
+    let left_open = [&contents[..], &[open]].concat();
+    let text = whole(&pdf, &left_open).expect("read to where it's left open");
+    assert_eq!(text.text(), "a\nA\na\ninside\nb\na");
+    let was = whole(&pdf, &contents).expect("the page as it was");
+    assert_eq!(text.chars(), was.chars());
+    match whole(&pdf, &[deep]) {
+        Err(PageTextError::Gfx(GfxError::Limit(_))) => {}
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The visitor can stop it: the summary says so.

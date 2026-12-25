@@ -4852,7 +4852,11 @@ The PDF family's text page (`pdf-gfx`'s `TextPage`, through
 characters its content draws, its forms' too, in reading order, with the
 spaces and line breaks PDFium puts between them. It's read past the
 file's damage: a form, a font or a content stream that doesn't read or
-decode draws nothing, and the page has the rest of its text; I/O, a
+decode draws nothing, and the page has the rest of its text; content
+that leaves a string, an array, a dictionary or an inline image open (a
+stream cut short, bytes flipped inside a string) is read as far as it
+lexes, the page's content up to it and a form's alone when it's the
+form's, as PDFium's parser reads on to the end of its data; I/O, a
 password or a cap fails it. An untouched page's fonts are its source's,
 which keeps them for its pages to share (`Source::text_page`, at most
 `TEXT_FONTS` of them, let go together past it); an edited page's are
