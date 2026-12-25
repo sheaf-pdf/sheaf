@@ -1143,6 +1143,12 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("export::flattened", 27),
     ("export::render_at", 27),
     ("export::page_text", 27),
+    // No page's text is read on an engine, so nothing but `Views::draw`
+    // finds the engine a page is drawn from; and the guard a panic is kept
+    // by is `sheaf_util::guarded`, the pool's worker's and the text
+    // thread's alike.
+    ("views::Views::locate", 27),
+    ("pool::guarded", 27),
     // Resources by what they are are pdf-content-streams' (`Res`, made by
     // its constructors and read by `id()` and `body()`; `ResBody`;
     // `ResId`), re-exported by `content`: sheaf has no module of its own
@@ -1358,6 +1364,9 @@ const QUALIFIED_ONLY: &[&str] = &[
     "sized",
     "flattened",
     "render_at",
+    // sheaf-util's guard, which the pool's worker and the text thread
+    // keep a panic by: not the pool's own (M18 slice 27).
+    "guarded",
     // pdf-content-streams' resources and categories, which `content`
     // re-exports: not the ones sheaf defined (M18 slice 19).
     "Res",
