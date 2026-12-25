@@ -149,21 +149,58 @@ fn differ(ours: &PageChars, theirs: &PageChars) -> Option<String> {
     apart_at(ours, theirs, near)
 }
 
-/// [`differ`], of pages whose text is in a standard 14 font nothing gives
-/// the heights of, as these fixtures' and sheaf's own headers are: the
-/// family takes Adobe's, PDFium those of the face it draws in, each taller
-/// (M18 slice 27, `sheaf-render/tests/text_page.rs`'s `GUESSED`). So each
-/// box is PDFium's along the line, and lies within it across. That none is
-/// as tall as PDFium's is a difference too: what's held differs.
-fn differ_but_heights(ours: &PageChars, theirs: &PageChars) -> Option<String> {
+/// [`differ`], of pages with text in a standard 14 font nothing gives the
+/// heights of, as these fixtures' and sheaf's own headers are: the family
+/// takes Adobe's, PDFium those of the face it draws in, each taller (M18
+/// slice 27, `sheaf-render/tests/text_page.rs`'s `GUESSED`). So each such
+/// character's box is PDFium's along the line, and lies within it across
+/// ([`guessed`]); and that it isn't as tall as PDFium's is held too, of
+/// every one: what's held differs. The words `given`, each of which the
+/// page must have, are in a font that gives its heights (recognized text's,
+/// which sheaf embeds): their characters' boxes, and those of the spaces
+/// drawn beside them, are PDFium's on every side, as [`differ`] holds them.
+fn differ_but_heights(ours: &PageChars, theirs: &PageChars, given: &[&str]) -> Option<String> {
     let sizes = |c: &PageChars| (c.len(), c.upright);
     if sizes(ours) != sizes(theirs) {
         return differ(ours, theirs);
     }
-    apart_at(ours, theirs, |a, b| guessed(ours.upright, a, b)).or_else(|| {
-        let same = differ(ours, theirs).is_none();
-        same.then(|| "nothing: their heights are PDFium's".to_string())
-    })
+    let mut exact = vec![false; ours.len()];
+    let words = ours.words();
+    for word in given {
+        let found: Vec<_> = words.iter().filter(|(w, ..)| w == word).collect();
+        if found.is_empty() {
+            return Some(format!("no word {word:?} with its font's heights"));
+        }
+        for (_, (from, to), _) in found {
+            exact[*from..*to].fill(true);
+        }
+    }
+    // A space drawn beside such a word is in its font.
+    let beside: Vec<usize> = (0..exact.len())
+        .filter(|&i| ours.glyphs[i].ch == ' ')
+        .filter(|&i| (i > 0 && exact[i - 1]) || exact.get(i + 1) == Some(&true))
+        .collect();
+    for i in beside {
+        exact[i] = true;
+    }
+    let pairs = ours.glyphs.iter().zip(&theirs.glyphs).zip(exact);
+    for (at, ((g, h), exact)) in pairs.enumerate() {
+        let said = || Some(format!("character {at}: {g:?}, theirs {h:?}"));
+        if g.ch != h.ch || g.line != h.line {
+            return said();
+        }
+        match (g.rect, h.rect) {
+            (None, None) => {}
+            (Some(r), Some(s)) if exact && near(r, s) => {}
+            (Some(r), Some(s)) if !exact && guessed(ours.upright, r, s) => {
+                if near(r, s) {
+                    return Some(format!("character {at}: its height is PDFium's, {g:?}"));
+                }
+            }
+            _ => return said(),
+        }
+    }
+    None
 }
 
 /// Whether box `a` is `b` along a line that reads upright turned `by`, and
@@ -310,7 +347,7 @@ fn chars_come_from_each_page_s_realization() {
     for (page, index) in [(copy, 1), (p2, 2), (p3, 3)] {
         let ours = read(&text, &d, page, &content);
         let theirs = pdfium_s(&primary, index);
-        assert_eq!(differ_but_heights(&ours, &theirs), None, "{page:?}");
+        assert_eq!(differ_but_heights(&ours, &theirs, &[]), None, "{page:?}");
     }
 }
 
@@ -343,7 +380,7 @@ fn a_refused_source_s_text_is_the_saved_file_s() {
             assert_eq!(grouped, refused || page == p1, "{at}");
             let ours = read(&text, &d, page, &screen);
             assert_eq!(
-                differ_but_heights(&ours, &pdfium_s(&saved, at as u32)),
+                differ_but_heights(&ours, &pdfium_s(&saved, at as u32), &[]),
                 None,
                 "{at}"
             );
@@ -876,7 +913,7 @@ fn a_hidden_layer_s_text_is_read() {
         let theirs = pdfium_s(&r.segments.concat(), view.index);
         let ours = read(&text, &d, p0, &inputs);
         assert_eq!(words(&ours), want);
-        assert_eq!(differ_but_heights(&ours, &theirs), None);
+        assert_eq!(differ_but_heights(&ours, &theirs, &[]), None);
         let header = fx::set_header(fx::header("Draft"), None);
         d.commit_ops(vec![header], "Header").unwrap();
     }
@@ -912,10 +949,13 @@ fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
     assert_eq!(sorted(&headed), ["1", "Draft", "page"]);
     assert_eq!(words(&read(&text, &d, p2, &plugin)), ["page", "2"]);
     let saved = sheaf_doc::save::rewrite(&d).unwrap();
+    // The recognized words are in the font sheaf embeds for them, which
+    // gives its heights: their boxes are PDFium's on every side.
+    let given: [&[&str]; 3] = [&["Total", "42"], &[], &[]];
     for (at, page) in [p0, p1, p2].into_iter().enumerate() {
         let ours = read(&text, &d, page, &plugin);
         assert_eq!(
-            differ_but_heights(&ours, &pdfium_s(&saved, at as u32)),
+            differ_but_heights(&ours, &pdfium_s(&saved, at as u32), given[at]),
             None,
             "{at}"
         );
@@ -1057,7 +1097,9 @@ sheaf_doc::both_ways!(
 /// where it was before, within 1/16 pt, as the screen reads the page before
 /// it's saved, set beside what it read without the header, and as PDFium
 /// reads it saved `how`, with the header's word beside them. The screen's
-/// boxes are PDFium's too, but for their heights ([`guessed`]).
+/// boxes are PDFium's too: the recognized words' on every side, their font
+/// giving its heights, and the page's own, in a Helvetica that doesn't,
+/// along the line and within PDFium's across ([`guessed`]), not as tall.
 fn block_in_place(how: How) {
     let mut bytes = Vec::new();
     saved::block_page().save_to(&mut bytes).unwrap();
@@ -1076,7 +1118,12 @@ fn block_in_place(how: How) {
         assert_eq!(said, ["Body", "text", "Saved", "words"]);
     }
     for ((word, ours), (_, theirs)) in was_shown.iter().zip(&was_saved) {
-        let held = guessed(Rotation::R0, *ours, *theirs);
+        let recognized = ["Saved", "words"].contains(&word.as_str());
+        let held = if recognized {
+            near(*ours, *theirs)
+        } else {
+            guessed(Rotation::R0, *ours, *theirs) && !near(*ours, *theirs)
+        };
         assert!(held, "{word} at {ours:?}, PDFium's {theirs:?}");
     }
     let header = fx::set_header(fx::header("Draft"), None);

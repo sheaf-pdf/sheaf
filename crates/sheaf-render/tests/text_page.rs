@@ -108,7 +108,8 @@ fn saved(mut pdf: Pdf) -> Vec<u8> {
     bytes
 }
 
-/// A Letter page drawing `content`, Helvetica its `/F1`, and its `/F2` a
+/// A Letter page drawing `content`, Helvetica its `/F1` (with Adobe's
+/// `/Widths` and no descriptor: its heights are guessed), and its `/F2` a
 /// Type0 font of codes of two bytes, its space, code 3, 200 wide and every
 /// other glyph 1000, and its `/F3` Helvetica with a `/ToUnicode` that says
 /// its digits are, from 1, a ligature of f and i, a Hebrew alef and bet, a
@@ -122,12 +123,11 @@ fn drawing(content: &[u8]) -> Vec<u8> {
 fn drawing_turned(content: &[u8], degrees: i64) -> Vec<u8> {
     let mut pdf = ocr::pages_drawing(&[content]);
     let page = pdf.page_iter().next().expect("one page");
-    let helvetica = dictionary! {
-        "Type" => Object::name("Font"),
-        "Subtype" => Object::name("Type1"),
-        "BaseFont" => Object::name("Helvetica"),
-        "Encoding" => Object::name("WinAnsiEncoding"),
-    };
+    // With Adobe's `/Widths`, so that it's laid out the same along the
+    // line wherever PDFium draws it: without them PDFium takes the widths,
+    // as it does the heights, from the face it draws in, the system's where
+    // the system has one, and a gap set at a threshold here turns on them.
+    let helvetica = fixture::standard_14("Type1", "Helvetica");
     let to_unicode = pdf.add_object(Stream::new(
         dictionary! {},
         b"1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
