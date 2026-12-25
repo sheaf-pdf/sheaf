@@ -116,11 +116,12 @@ impl Views {
         priority: u8,
         budget: Budget,
     ) -> Result<oneshot::Receiver<Result<Rendered>>> {
-        let (target, index, fallback) = self.locate(st, page, view, inputs, budget)?;
+        let target = self.target(st, page, view, inputs, budget)?;
+        let fallback = self.fallback(st, page, view, inputs, budget);
         let size = st.engine_size(page).context("a page of the document")?;
         Ok(self.pool.render(Req {
             target,
-            page: index,
+            page: PageIndex(view.index),
             size,
             job,
             draw: Draw {
@@ -131,26 +132,6 @@ impl Views {
             priority,
             fallback,
         }))
-    }
-
-    /// Where page `page` of `st`, viewed under `inputs` as `view`, is drawn
-    /// from in `budget`: its engine (its
-    /// source's base engine, or the realizer's overlay of `st`, which the
-    /// pool opens as `st` has it whenever it needs to); its index there;
-    /// and, for a page viewed on an engine over its source's bytes, where
-    /// else it is should PDFium refuse them, its view found again. An error
-    /// when `st` hasn't the page.
-    pub fn locate(
-        &self,
-        st: &DocState,
-        page: PageId,
-        view: &PageView,
-        inputs: &ViewInputs,
-        budget: Budget,
-    ) -> Result<(Target<EngineKey>, PageIndex, Option<Fallback<EngineKey>>)> {
-        let target = self.target(st, page, view, inputs, budget)?;
-        let fallback = self.fallback(st, page, view, inputs, budget);
-        Ok((target, PageIndex(view.index), fallback))
     }
 
     /// For a page viewed on an engine over its source's bytes
