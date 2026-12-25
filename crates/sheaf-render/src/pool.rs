@@ -62,15 +62,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use sheaf_edit::PageSize;
 use sheaf_image::raster::PixelFormat;
+use sheaf_util::guarded;
 
 use crate::pdfium::PdfiumEngine;
 use crate::{Draw, Job, PageIndex, RenderRequest, Rendered, is_refused};
@@ -274,17 +274,6 @@ impl std::error::Error for Shared {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.0.source()
     }
-}
-
-/// `f`'s result, a panic in it an error saying `what` panicked: one
-/// malformed file fails its own request, and the worker goes on.
-pub fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|panic| {
-        let why = (panic.downcast_ref::<&str>().copied())
-            .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("no message");
-        Err(anyhow!("{what} panicked: {why}"))
-    })
 }
 
 /// Answers each of `replies` with `done`: the image to each, or the

@@ -35,7 +35,7 @@ use sheaf_doc::realize::{Realizer, ViewInputs};
 use sheaf_doc::{
     DocState, PageChars, PageId, Query, RenderKey, Snapshot, TextHit, TextOpts, TextService,
 };
-use sheaf_render::pool::guarded;
+use sheaf_util::guarded;
 
 use crate::views::answered;
 
@@ -98,12 +98,17 @@ impl Kept {
 struct Reader {
     realizer: Arc<Realizer>,
     kept: Arc<Mutex<Kept>>,
+    /// Pages whose reading panics: for the test of a page that does.
+    #[cfg(test)]
+    panics: Arc<Mutex<Vec<PageId>>>,
 }
 
 impl Reader {
     /// Page `page` of `st`'s characters under `inputs`, read now.
     fn read(&self, st: &DocState, page: PageId, inputs: &ViewInputs) -> Result<PageChars> {
         guarded("reading a page's text", || {
+            #[cfg(test)]
+            assert!(!lock(&self.panics).contains(&page), "a malformed page");
             let text = self.realizer.page_text(st, page, inputs)?;
             Ok(PageChars::from_text_page(&text))
         })
@@ -229,6 +234,8 @@ impl Text {
             reader: Reader {
                 realizer,
                 kept: Arc::default(),
+                #[cfg(test)]
+                panics: Arc::default(),
             },
             asks: Arc::default(),
         }
@@ -323,5 +330,68 @@ impl TextService for Text {
     /// Read on the caller's thread, or as it's kept.
     fn chars(&self, snap: &Snapshot, page: PageId, o: &TextOpts) -> Result<Arc<PageChars>> {
         self.reader.chars(&snap.state, page, &o.inputs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt as _;
+    use futures::executor::block_on;
+    use sheaf_doc::store::BlobKind;
+    use sheaf_doc::text_layer::fixture::pages_drawing;
+    use sheaf_doc::{Document, Store};
+
+    use super::*;
+
+    /// A page whose reading panics, as a malformed file's may, fails
+    /// alone: a search passes over it and finds the others' matches, the
+    /// page asked for is an error that says so, on the text's thread and
+    /// on its caller's, and what's asked after it is read. The thread,
+    /// which nothing starts again, has gone on answering.
+    #[test]
+    fn a_page_that_panics_fails_alone() {
+        let contents: Vec<Vec<u8>> = (0..4)
+            .map(|i| format!("BT /F1 12 Tf 72 700 Td (word {i}) Tj ET").into_bytes())
+            .collect();
+        let contents: Vec<&[u8]> = contents.iter().map(Vec::as_slice).collect();
+        let mut bytes = Vec::new();
+        pages_drawing(&contents).save_to(&mut bytes).unwrap();
+        let store = Store::new();
+        let kind = BlobKind::file(std::path::Path::new("a.pdf"), None);
+        let primary = store.open(bytes.into(), kind).unwrap();
+        let policy = sheaf_doc::history::default_policy();
+        let d = Document::new(store, primary, "a.pdf".into(), None, &[], policy);
+        let ids: Vec<PageId> = (0..4).map(|i| d.page(i).unwrap()).collect();
+        let (st, inputs) = (d.state(), ViewInputs::screen());
+
+        let text = Text::new(Arc::new(Realizer::new()));
+        *lock(&text.reader.panics) = vec![ids[1]];
+        let q = Query::literal("word", false).unwrap();
+        let told = block_on(text.search(st, q, &inputs).collect::<Vec<Found>>());
+        let hit: Vec<usize> = (told.iter())
+            .filter_map(|found| match found {
+                Found::Hits { position, .. } => Some(*position),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hit, [0, 2, 3]);
+        assert!(matches!(told.last(), Some(Found::Done)), "{told:?}");
+
+        let asked = block_on(text.chars(st, ids[1], &inputs)).unwrap();
+        let said = format!("{:#}", asked.unwrap_err());
+        assert_eq!(said, "reading a page's text panicked: a malformed page");
+        let opts = TextOpts {
+            inputs: inputs.clone(),
+        };
+        let waited = TextService::chars(&text, &d.snapshot(), ids[1], &opts);
+        assert!(format!("{:#}", waited.unwrap_err()).contains("panicked"));
+        for &page in &[ids[2], ids[0]] {
+            let read = block_on(text.chars(st, page, &inputs)).unwrap().unwrap();
+            assert_eq!(read.words().len(), 2, "{page:?}");
+        }
+        // Mended, it reads: nothing was kept of the failure.
+        lock(&text.reader.panics).clear();
+        let read = block_on(text.chars(st, ids[1], &inputs)).unwrap().unwrap();
+        assert_eq!(read.text(0, read.len()), "word 1");
     }
 }

@@ -1,10 +1,11 @@
-//! Byte helpers sheaf-doc and sheaf-render share: sheaf's checksum and
-//! reading a file into one buffer.
+//! Helpers sheaf's crates share: sheaf's checksum, reading a file into one
+//! buffer, and the guard a thread that reads files keeps a panic by
+//! ([`guarded`]).
 //!
-//! Its charter: helpers over bytes, none of the document's types, and no
-//! sheaf dependencies, so either crate uses it without the other. Types go
-//! where they're used: the edit vocabulary in sheaf-edit, `PageIndex` in
-//! sheaf-render. Never published.
+//! Its charter: helpers over bytes and threads, none of the document's
+//! types, and no sheaf dependencies, so any crate uses it without another.
+//! Types go where they're used: the edit vocabulary in sheaf-edit,
+//! `PageIndex` in sheaf-render. Never published.
 
 /// sheaf's quick checksum: xxh3-128 of `bytes`. Fast, and stable across
 /// builds and platforms, so what's named by it (cache files, comments
@@ -77,6 +78,69 @@ pub fn read_shared(
     let buffer = std::sync::Arc::get_mut(&mut bytes).expect("nothing else holds a new buffer");
     reader.read_exact(buffer)?;
     Ok(bytes)
+}
+
+/// A panic [`guarded`] caught: what was being done, and the panic's
+/// message.
+#[derive(Debug)]
+pub struct Panicked {
+    what: String,
+    why: String,
+}
+
+impl std::fmt::Display for Panicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} panicked: {}", self.what, self.why)
+    }
+}
+
+impl std::error::Error for Panicked {}
+
+/// `f`'s result, a panic in it an error saying `what` panicked
+/// ([`Panicked`]): one malformed file fails its own request, and the
+/// thread that read it goes on to the next. For the threads that answer
+/// many requests over files, the engine pool's worker and a document's
+/// text thread, which nothing starts again.
+pub fn guarded<T, E: From<Panicked>>(what: &str, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|panic| {
+        let why = (panic.downcast_ref::<&str>().copied())
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("no message");
+        let (what, why) = (what.to_string(), why.to_string());
+        Err(Panicked { what, why }.into())
+    })
+}
+
+#[cfg(test)]
+mod guarded_tests {
+    use super::{Panicked, guarded};
+
+    /// A panic is its caller's error, with what panicked and why; what
+    /// returns is itself.
+    #[test]
+    fn a_panic_is_an_error() {
+        type Boxed = Box<dyn std::error::Error>;
+        let ok = guarded("reading", || Ok::<_, Boxed>(7));
+        assert_eq!(ok.unwrap(), 7);
+        let failed = guarded("reading", || Err::<u8, Boxed>("no such page".into()));
+        assert_eq!(failed.unwrap_err().to_string(), "no such page");
+        let message = || -> () { panic!("a malformed page") };
+        let formatted = || -> () { panic!("page {}", 7) };
+        let other = || -> () { std::panic::panic_any(7) };
+        let panics: [(&dyn Fn(), &str); 3] = [
+            (&message, "a malformed page"),
+            (&formatted, "page 7"),
+            (&other, "no message"),
+        ];
+        for (panic, why) in panics {
+            let caught = guarded("reading", || -> Result<(), Panicked> {
+                panic();
+                Ok(())
+            });
+            let said = caught.unwrap_err().to_string();
+            assert_eq!(said, format!("reading panicked: {why}"));
+        }
+    }
 }
 
 #[cfg(test)]

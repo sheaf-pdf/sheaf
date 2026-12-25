@@ -30,7 +30,7 @@
 ├─────────────────────────────────────────────────────────┤
 │  sheaf-edit         The edit vocabulary: ops, ids, refs, │
 │                     specs; types and JSON, for plugins   │
-│  sheaf-util         Byte helpers: checksum, file reads   │
+│  sheaf-util         Checksum, file reads, a panic guard  │
 └─────────────────────────────────────────────────────────┘
 ```
 

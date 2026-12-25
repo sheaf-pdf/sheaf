@@ -12,6 +12,8 @@ sheaf-doc.workspace = true
 sheaf-render.workspace = true
 in-progress.workspace = true
 sheaf-image.workspace = true
+# The guard a document's text thread keeps a panic by.
+sheaf-util.workspace = true
 # OCR for scans. Engines are cargo features of sheaf-ocr, picked by the
 # binary (sheaf-app, sheaf-cli); without one it builds and says so.
 sheaf-ocr.workspace = true
@@ -27,7 +29,6 @@ toml = "0.9"
 image = { workspace = true, features = ["jpeg"] }
 
 [dev-dependencies]
-sheaf-util.workspace = true
 fastrand = "2"
 sheaf-doc = { workspace = true, features = ["fixtures"] }
 # PDFium asked what sheaf reads for itself, for the tests to compare.

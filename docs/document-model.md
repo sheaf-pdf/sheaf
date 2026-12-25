@@ -2392,7 +2392,9 @@ targets to sit after the preceding bookmark's pages.
   `wasm32-wasip2`; a CI step checks both. sheaf-doc re-exports each type
   at its old path, and what needs the model became sheaf-doc's own
   functions (`store::blob_id`, `text_layer::from_engine`). `sheaf-util`
-  is what's left of sheaf-core: the checksum and file reading, twox-hash
+  is what's left of sheaf-core: the checksum and file reading, and since
+  M18 slice 27 the guard a thread that reads files keeps a panic by
+  (`guarded`, the engine pool's worker's and the text thread's), twox-hash
   its only dependency (a CI step checks that too); `PageIndex` went to
   sheaf-render. Every crate but sheaf-edit and sheaf-plugin-api is
   `publish = false`.

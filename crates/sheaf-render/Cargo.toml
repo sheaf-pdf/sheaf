@@ -18,6 +18,9 @@ sheaf-edit.workspace = true
 # PDFium through the door (`sheaf_doc::pdf::render`): the family's adapter,
 # and the pdfium-render it binds PDFium with (M18 slice 25).
 sheaf-doc = { workspace = true, features = ["render"] }
+# The guard the pool's worker keeps a panic by; its tests and examples
+# read files to open with it too.
+sheaf-util.workspace = true
 anyhow.workspace = true
 log.workspace = true
 image.workspace = true
@@ -27,7 +30,5 @@ futures.workspace = true
 # Itself with the oracle, so its tests and its example build with no flag.
 sheaf-render = { workspace = true, features = ["oracle"] }
 env_logger.workspace = true
-# The tests and examples read files to open.
-sheaf-util.workspace = true
 in-progress.workspace = true
 sheaf-doc = { workspace = true, features = ["fixtures"] }
