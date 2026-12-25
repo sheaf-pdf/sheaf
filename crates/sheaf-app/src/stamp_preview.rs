@@ -18,7 +18,7 @@ use anyhow::Context as _;
 use gpui::RenderImage;
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::{FormRef, Store};
-use sheaf_render::PageIndex;
+use sheaf_render::pdfium::Pictures;
 
 /// Width of a picture in pixels: sharp at a stamp's usual size, zoomed in
 /// a little.
@@ -137,9 +137,8 @@ fn make(pdf: Pdf) -> anyhow::Result<Arc<RenderImage>> {
         Pdf::Stamp(form) => form.to_pdf()?,
         Pdf::Bytes(bytes) => bytes,
     };
-    let size = (Store::new().open(bytes.clone(), BlobKind::stamp())?).page_size(0);
-    let engine = sheaf_render::pdfium::PdfiumEngine::open_bytes(bytes, None)?;
-    let mut r = engine.render_transparent(PageIndex(0), size, WIDTH)?;
+    let page = Pictures::of(Store::new().open(bytes, BlobKind::stamp())?)?;
+    let mut r = page.transparent(0, WIDTH)?;
     for px in r.data.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }

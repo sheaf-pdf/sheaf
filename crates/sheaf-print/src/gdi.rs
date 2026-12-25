@@ -7,12 +7,11 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use sheaf_doc::Src;
 use sheaf_doc::export::read_printed;
 use sheaf_edit::Rotation;
 use sheaf_image::raster::PixelFormat;
-use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, Job, PageIndex};
+use sheaf_render::pdfium::Pictures;
+use sheaf_render::{Draw, Job};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODE_COLLATE, DEVMODE_DUPLEX, DEVMODEW,
     DIB_RGB_COLORS, DM_COLLATE, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
@@ -216,9 +215,8 @@ fn devmode(name: &str) -> Option<DevMode> {
 }
 
 pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
-    let src = read_printed(pdf.clone()).context("reading the print file")?;
-    let engine = PdfiumEngine::open_bytes(pdf, None)?;
-    if src.page_count() == 0 {
+    let pages = Pictures::of(read_printed(pdf).context("reading the print file")?)?;
+    if pages.page_count() == 0 {
         bail!("nothing to print");
     }
     let mut dm = devmode(&job.printer).context("the printer's settings can't be read")?;
@@ -280,15 +278,15 @@ pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
     if hdc.is_invalid() {
         bail!("couldn't open the printer {}", job.printer);
     }
-    let result = print_pages(hdc, &src, &engine, job);
+    let result = print_pages(hdc, &pages, job);
     unsafe {
         let _ = DeleteDC(hdc);
     }
     result.map(|n| format!("{n} page{} sent", if n == 1 { "" } else { "s" }))
 }
 
-/// Every page of the print file `src`, which `engine` has open, to `hdc`.
-fn print_pages(hdc: HDC, src: &Src, engine: &PdfiumEngine, job: &JobSettings) -> Result<u32> {
+/// Every page of the print file `pages` draws, to `hdc`.
+fn print_pages(hdc: HDC, pages: &Pictures, job: &JobSettings) -> Result<u32> {
     let title = wide(&job.title);
     let doc = DOCINFOW {
         cbSize: std::mem::size_of::<DOCINFOW>() as i32,
@@ -303,8 +301,8 @@ fn print_pages(hdc: HDC, src: &Src, engine: &PdfiumEngine, job: &JobSettings) ->
     let (phys_w, phys_h) = (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT));
     let (off_x, off_y) = (caps(PHYSICALOFFSETX), caps(PHYSICALOFFSETY));
     let mut done = 0;
-    for i in 0..src.page_count() {
-        let size = src.page_size(i);
+    for i in 0..pages.page_count() {
+        let size = pages.page_size(i);
         // The driver turned the sheet (or not); place on the sheet it gave us.
         let sheet = Paper {
             width: phys_w / dpi_x * 72.0,
@@ -340,7 +338,7 @@ fn print_pages(hdc: HDC, src: &Src, engine: &PdfiumEngine, job: &JobSettings) ->
                 h,
                 rotation: Rotation::R0,
             };
-            let raster = engine.draw(PageIndex(i), size, band, PixelFormat::Bgra, Draw::ALL)?;
+            let raster = pages.draw(i, band, PixelFormat::Bgra, Draw::ALL)?;
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

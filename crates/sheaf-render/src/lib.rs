@@ -558,6 +558,51 @@ pub mod pdfium {
         }
     }
 
+    /// A file sheaf has read, drawn outside the pool by an engine of its
+    /// own, on its caller's thread: an export's pictures, a print's bands,
+    /// a stamp's picture. The engine is over the bytes the source holds,
+    /// and each page is drawn at the size the source reads of it, so who
+    /// draws one pairs neither, and which engine such a file is drawn by is
+    /// said here alone.
+    pub struct Pictures {
+        src: sheaf_doc::Src,
+        engine: PdfiumEngine,
+    }
+
+    impl Pictures {
+        /// Of `src`, a file that opens without a password (a print file, a
+        /// stamp's page): PDFium opened on the bytes it holds.
+        pub fn of(src: sheaf_doc::Src) -> Result<Pictures> {
+            let engine = PdfiumEngine::open_bytes(src.bytes().clone(), None)?;
+            Ok(Pictures { src, engine })
+        }
+
+        /// How many pages it has, as sheaf reads the file.
+        pub fn page_count(&self) -> u32 {
+            self.src.page_count()
+        }
+
+        /// Page `page`'s size as it shows, as sheaf reads it: what it's
+        /// drawn at.
+        pub fn page_size(&self, page: u32) -> PageSize {
+            self.src.page_size(page)
+        }
+
+        /// Page `page` drawn as `job` asks, with what `draw` asks beside
+        /// its content ([`PdfiumEngine::draw`]).
+        pub fn draw(&self, page: u32, job: Job, format: PixelFormat, draw: Draw) -> Result<Raster> {
+            let size = self.page_size(page);
+            self.engine.draw(PageIndex(page), size, job, format, draw)
+        }
+
+        /// Page `page`, `width` pixels wide, RGBA, transparent where
+        /// nothing is drawn ([`PdfiumEngine::render_transparent`]).
+        pub fn transparent(&self, page: u32, width: u32) -> Result<Raster> {
+            let size = self.page_size(page);
+            (self.engine).render_transparent(PageIndex(page), size, width)
+        }
+    }
+
     /// An open's document, or why it failed: no password that opens it
     /// ([`BackendError::Locked`]: [`is_locked`]) and the file refused
     /// ([`BackendError::Refused`]: [`is_refused`]) as the PDF family says

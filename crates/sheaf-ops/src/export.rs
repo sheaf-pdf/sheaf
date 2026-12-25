@@ -18,8 +18,8 @@ use sheaf_doc::{PAGES, PageId, Src};
 use sheaf_edit::Rotation;
 use sheaf_image::encode::{TiffPage, TiffWriter};
 use sheaf_image::raster::{PixelFormat, Raster};
-use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, Job, PageIndex};
+use sheaf_render::pdfium::Pictures;
+use sheaf_render::{Draw, Job};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -107,7 +107,7 @@ pub fn run(from: &ExportFrom, job: &ExportJob, progress: &dyn Progress) -> Resul
     let mut written = Vec::with_capacity(n);
     for i in 0..n {
         progress.check()?;
-        let raster = pictures.page(i as u32, job.dpi)?;
+        let raster = picture(&pictures, i as u32, job.dpi)?;
         let bytes = encode(raster, job.format, job.dpi)?;
         let path = job
             .dir
@@ -128,30 +128,14 @@ fn printed(from: &ExportFrom, pages: &[PageId], markup: bool, p: &dyn Progress) 
     read_printed(bytes.into()).context("reading the pages as they print")
 }
 
-/// A print file's pages, to draw: PDFium's drawing of each, at the size
-/// sheaf reads of it.
-struct Pictures {
-    src: Src,
-    engine: PdfiumEngine,
-}
-
-impl Pictures {
-    /// Of the print file `src`, on the bytes it holds.
-    fn of(src: Src) -> Result<Pictures> {
-        let engine = PdfiumEngine::open_bytes(src.bytes().clone(), None)?;
-        Ok(Pictures { src, engine })
-    }
-
-    /// Page `i` at `dpi`, RGBA.
-    fn page(&self, i: u32, dpi: u32) -> Result<Raster> {
-        let size = self.src.page_size(i);
-        let width = (size.width * dpi as f32 / 72.0).round().max(1.0) as u32;
-        let job = Job::Page {
-            width,
-            rotation: Rotation::R0,
-        };
-        (self.engine).draw(PageIndex(i), size, job, PixelFormat::Rgba, Draw::ALL)
-    }
+/// Page `i` of `pictures` at `dpi`, RGBA.
+fn picture(pictures: &Pictures, i: u32, dpi: u32) -> Result<Raster> {
+    let width = pictures.page_size(i).width * dpi as f32 / 72.0;
+    let job = Job::Page {
+        width: width.round().max(1.0) as u32,
+        rotation: Rotation::R0,
+    };
+    pictures.draw(i, job, PixelFormat::Rgba, Draw::ALL)
 }
 
 /// The text every page of `src` shows, in the reading order the PDF family
@@ -242,11 +226,11 @@ fn write_tiff_to(
     progress: &dyn Progress,
 ) -> Result<()> {
     let file = std::fs::File::create(tmp).with_context(|| format!("creating {}", tmp.display()))?;
-    let n = pages.src.page_count() as usize;
+    let n = pages.page_count() as usize;
     let mut tiff = TiffWriter::new(std::io::BufWriter::new(file), dpi, n)?;
     for i in 0..n {
         progress.check()?;
-        let raster = pages.page(i as u32, dpi)?;
+        let raster = picture(pages, i as u32, dpi)?;
         match mode {
             TiffMode::Color => tiff.add(TiffPage::Rgb(&raster.to_rgb().context("raster size")?))?,
             TiffMode::Gray => {
