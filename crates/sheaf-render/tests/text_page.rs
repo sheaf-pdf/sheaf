@@ -16,6 +16,9 @@
 //! - [`the_family_loses_which_way_text_runs`]: two pages read otherwise
 //!   altogether.
 //!
+//! [`spaces_and_lines_are_pdfium_s`] sets the text itself beside PDFium's,
+//! on a page for each rule that says where a space or a line's end goes.
+//!
 //! What differs over real files is another matter: these pages are small.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`).
@@ -24,7 +27,7 @@ use sheaf_doc::content::Fonts;
 use sheaf_doc::content::fixture::{self, FALLBACK_TEXT};
 use sheaf_doc::forms::fixture as forms;
 use sheaf_doc::geom::Affine;
-use sheaf_doc::pdf::{Document as Pdf, Object, dictionary};
+use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_doc::text_layer::fixture as ocr;
 use sheaf_doc::{Box2, Glyph, PageChars, Rotation};
 use sheaf_render::PageIndex;
@@ -57,8 +60,7 @@ const HELD: &[HeldLine] = &[
     ("fonts", 0, 6, "A A", "A A ", LINE_END),
     ("fonts", 0, 10, "\u{1}\u{a00}a", "\u{1}\u{a00} a", TOUCHING),
     ("predefined CMaps", 0, 1, "A\u{2002}A", "A A", "PDFium reads an en space as a space"),
-    ("forms", 0, 0, "a b b", "b a b", "overlapping glyphs, baselines 3 pt apart: as drawn, and across"),
-    ("every fact", 2, 0, "Page 3", "Page 3 ", LINE_END),
+    ("forms", 0, 0, "ba b", "b a b", "PDFium generates a space between glyphs that overlap, their baselines 3 pt apart"),
 ];
 
 /// The lines whose heights are guessed: the page, as [`HELD`]'s, and its
@@ -105,7 +107,9 @@ fn saved(mut pdf: Pdf) -> Vec<u8> {
     bytes
 }
 
-/// A Letter page drawing `content`, Helvetica its `/F1`.
+/// A Letter page drawing `content`, Helvetica its `/F1`, and its `/F2` a
+/// Type0 font of codes of two bytes, its space, code 3, 200 wide and every
+/// other glyph 1000.
 fn drawing(content: &[u8]) -> Vec<u8> {
     let mut pdf = ocr::pages_drawing(&[content]);
     let page = pdf.page_iter().next().expect("one page");
@@ -113,8 +117,35 @@ fn drawing(content: &[u8]) -> Vec<u8> {
         "Type" => Object::name("Font"),
         "Subtype" => Object::name("Type1"),
         "BaseFont" => Object::name("Helvetica"),
+        "Encoding" => Object::name("WinAnsiEncoding"),
     };
-    let fonts = dictionary! { "F1" => helvetica };
+    let to_unicode = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          2 beginbfchar <0003> <0020> <0004> <0061> endbfchar"
+            .to_vec(),
+    ));
+    let descendant = pdf.add_object(dictionary! {
+        "Type" => Object::name("Font"),
+        "Subtype" => Object::name("CIDFontType2"),
+        "BaseFont" => Object::name("Wide"),
+        "CIDSystemInfo" => dictionary! {
+            "Registry" => Object::text("Adobe"),
+            "Ordering" => Object::text("Identity"),
+            "Supplement" => 0,
+        },
+        "DW" => 1000,
+        "W" => vec![3.into(), vec![200.into()].into()],
+    });
+    let wide = dictionary! {
+        "Type" => Object::name("Font"),
+        "Subtype" => Object::name("Type0"),
+        "BaseFont" => Object::name("Wide"),
+        "Encoding" => Object::name("Identity-H"),
+        "DescendantFonts" => vec![descendant.into()],
+        "ToUnicode" => to_unicode,
+    };
+    let fonts = dictionary! { "F1" => helvetica, "F2" => wide };
     let page = pdf.get_dictionary_mut(page).expect("its page");
     page.set("Resources", dictionary! { "Font" => fonts });
     saved(pdf)
@@ -262,8 +293,8 @@ fn a_page_s_characters_are_pdfium_s_or_held() {
 /// squared to the page, so it's taken for upright text, and its characters
 /// split across the line, not along it (PDFium splits them so too, but
 /// knows which way they run); and text of a negative size, which runs
-/// backward, is read from its line's other end, a space added at each
-/// character.
+/// backward, is one line of the family's, where the boxes PDFium gives it
+/// put its last letter on a line of its own.
 #[test]
 fn the_family_loses_which_way_text_runs() {
     let read = |content: &[u8]| {
@@ -286,8 +317,85 @@ fn the_family_loses_which_way_text_runs() {
     assert_eq!(
         backward,
         [
-            (Rotation::R0, "k c a b".to_string()),
+            (Rotation::R0, "back".to_string()),
             (Rotation::R0, "bac\nk".to_string())
         ]
     );
+}
+
+/// A page for each rule by which PDFium puts spaces and line ends between
+/// what's drawn, and the order it reads it in: the family's text is
+/// PDFium's, but that it ends a line with a line feed alone, and keeps a
+/// broken word's hyphen and line end, which it leaves out when asked to.
+#[test]
+fn spaces_and_lines_are_pdfium_s() {
+    let pages: &[(&str, &str)] = &[
+        // A TJ is judged whole: its Tc, taken back by every number, is no
+        // gap, and a string of a space alone is a space of it.
+        (
+            "50 700 Td 3 Tc [(a) 250 (b) 250 ( ) 250 (c) 250 (d)] TJ",
+            "ab cd",
+        ),
+        ("50 700 Td [(half) -139 ( ) -140 (space)] TJ", "half space"),
+        // Letters set apart are one word; a wider gap among them is a space.
+        ("50 700 Td 6 Tc (spaced) Tj", "spaced"),
+        ("50 700 Td 6 Tc [(sp) -500 (aced)] TJ", "sp aced"),
+        // Within a TJ a gap of half the font's space is a space.
+        ("50 700 Td [(two) -300 (words)] TJ", "two words"),
+        ("50 700 Td [(half) -139 (a) -138 (space)] TJ", "half aspace"),
+        (
+            "/F2 12 Tf 50 700 Td [<0004> -100 <0004> -99 <0004>] TJ",
+            "a aa",
+        ),
+        // Between operators the widths of the glyphs beside the gap say.
+        ("50 700 Td (one) Tj 40 0 Td (two) Tj", "one two"),
+        ("50 700 Td (one) Tj 20.5 0 Td (word) Tj", "oneword"),
+        // A space shown alone is read where the gap is one, but where its
+        // strokes give it a size.
+        ("50 700 Td (one) Tj ( ) Tj (two) Tj", "one two"),
+        ("50 700 Td (one) Tj ( ) Tj 20.02 0 Td (two) Tj", "onetwo"),
+        (
+            "50 700 Td 2 Tr (one) Tj ( ) Tj 20.02 0 Td (two) Tj",
+            "one two",
+        ),
+        ("50 700 Td (one) Tj ( ) Tj 0 -14 Td (two) Tj", "one\ntwo"),
+        // Text drawn again is read once.
+        ("50 700 Td (bold) Tj 0.3 0 Td (bold) Tj", "bold"),
+        // What's level is read across the page, however it's turned.
+        ("90 700 Td (world) Tj -40 0 Td (hello) Tj", "hello world"),
+        (
+            "/F1 6 Tf .85 0 0 1 300 78.75 Tm (by 3) Tj 1.13 0 0 1 78 80.25 Tm (it is) Tj",
+            "it is by 3",
+        ),
+        (
+            "/F1 6.5 Tf 30 20 Td (RULES) Tj /F1 5 Tf 0 1 -1 0 22 18 Tm (up) Tj",
+            "up\nRULES",
+        ),
+        ("/F1 -18 Tf 300 200 Td (back) Tj", "back"),
+        // What of an /ActualText doesn't print is a space, or nothing.
+        (
+            "50 700 Td (D.) Tj /Span << /ActualText <FEFF00090007> >> BDC \
+             [( ) -500 ( )] TJ EMC (Over) Tj",
+            "D. Over",
+        ),
+        (
+            "50 700 Td (4.) Tj /Span << /ActualText <FEFF20030007> >> BDC \
+             [( ) -500 ( )] TJ EMC (Over) Tj",
+            "4.\u{2003} Over",
+        ),
+        // A word broken at a soft hyphen is whole, a space after it or not.
+        ("50 700 Td (par\\255) Tj 0 -14 Td (ty) Tj", "party"),
+        ("50 700 Td (par\\255 ) Tj 0 -14 Td (ty) Tj", "party"),
+    ];
+    for (content, expected) in pages {
+        let bytes = drawing(format!("BT /F1 12 Tf {content} ET").as_bytes());
+        let engine = PdfiumEngine::open_bytes(bytes.as_slice().into(), None).expect("it opens");
+        let theirs = engine.page_chars(PageIndex(0)).expect("its characters");
+        let theirs: String = theirs.iter().map(|c| c.ch).collect();
+        let theirs = theirs.replace("\r\n", "\n").replace('\u{2}', "");
+        assert_eq!(theirs, *expected, "PDFium: {content}");
+        let src = forms::source(bytes);
+        let ours = src.text_page(0, &Fonts::default()).expect("its text");
+        assert_eq!(ours.text_dehyphenated(), *expected, "the family: {content}");
+    }
 }
