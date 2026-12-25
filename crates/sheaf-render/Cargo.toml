@@ -5,6 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# PDFium asked what sheaf reads for itself (a page's text and size, a
+# document's kind of form), for tests to compare (`pdfium::oracle`, M18
+# slice 27). Only dev-dependencies turn it on: `just boundaries` holds that.
+oracle = []
+
 [dependencies]
 sheaf-image.workspace = true
 # Rotation, PageSize and DestView.
@@ -18,6 +24,8 @@ image.workspace = true
 futures.workspace = true
 
 [dev-dependencies]
+# Itself with the oracle, so its tests and its example build with no flag.
+sheaf-render = { workspace = true, features = ["oracle"] }
 env_logger.workspace = true
 # The tests and examples read files to open.
 sheaf-util.workspace = true

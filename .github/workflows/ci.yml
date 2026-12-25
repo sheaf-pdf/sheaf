@@ -135,8 +135,18 @@ jobs:
           insecure=$(cargo tree --workspace -e normal -f '{p} {f}' | grep -F 'insecure-test-writer' || true)
           if [ -n "$insecure" ]; then echo "insecure-test-writer enabled in normal dependencies: $insecure"; exit 1; fi
 
+      - name: The shipped binaries leave the tests' oracle out
+        shell: bash
+        # M18 slice 27: they ask PDFium for pixels alone.
+        run: scripts/check-oracle-boundary.sh
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # With no test's features on, what only sheaf-render's `oracle` uses is
+      # dead code.
+      - name: Clippy, the binaries as they ship
+        run: cargo clippy -p sheaf-app -p sheaf-cli -- -D warnings
 
       - name: Test
         run: cargo test --workspace

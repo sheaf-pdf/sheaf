@@ -30,6 +30,8 @@ image = { workspace = true, features = ["jpeg"] }
 sheaf-util.workspace = true
 fastrand = "2"
 sheaf-doc = { workspace = true, features = ["fixtures"] }
+# PDFium asked what sheaf reads for itself, for the tests to compare.
+sheaf-render = { workspace = true, features = ["oracle"] }
 # Codes drawn on synthetic pages, scanned badly (`codes::fixture`).
 sheaf-image = { workspace = true, features = ["fixtures"] }
 # The corpus's pool inventory is gzipped (realize_corpus's sample).

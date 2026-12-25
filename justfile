@@ -228,8 +228,9 @@ locks:
     cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
 
 # The crate boundaries CI holds: sheaf-image pixels only, sheaf-util byte
-# helpers, sheaf-edit types only (and building for WASI).
-[doc("The crate boundaries CI holds (sheaf-image, sheaf-util, sheaf-edit, the PDF layer)")]
+# helpers, sheaf-edit types only (and building for WASI), and the shipped
+# binaries without the tests' oracle.
+[doc("The crate boundaries CI holds (sheaf-image, sheaf-util, sheaf-edit, the PDF layer, the oracle)")]
 [group('ci')]
 boundaries:
     #!/usr/bin/env bash
@@ -247,12 +248,16 @@ boundaries:
     [ -z "$lopdf_present" ] || { echo "lopdf is still in the dependency tree"; exit 1; }
     insecure=$(cargo tree --workspace -e normal -f '{p} {f}' | grep -F 'insecure-test-writer' || true)
     [ -z "$insecure" ] || { echo "insecure-test-writer enabled in normal dependencies: $insecure"; exit 1; }
+    scripts/check-oracle-boundary.sh
     cargo build -p sheaf-edit --target wasm32-wasip2
 
-[doc("Workspace clippy, -D warnings")]
+# The workspace with its tests, then the binaries as they ship: with no
+# test's features on, what only sheaf-render's `oracle` uses is dead code.
+[doc("Clippy, -D warnings: the workspace and its tests, then the binaries as they ship")]
 [group('ci')]
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p sheaf-app -p sheaf-cli -- -D warnings
 
 # The workspace's tests, each binary under the memory cap; arguments go to
 # cargo test (`just test -p sheaf-doc forms::`).

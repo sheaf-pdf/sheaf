@@ -265,14 +265,13 @@ crates.io snapshot of Zed's tree: [prior art](prior-art/rust-ecosystem.md#gpui-p
    another parser than the one that draws it.
    [Prior art](prior-art/rust-ecosystem.md#gpuis-own-releases) has what
    each bump changed.
-5. Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
-   warnings` and `cargo test --workspace`, then a UI smoke test: open a
-   corpus PDF with `--timing --selftest-save out.pdf` and with
-   `--selftest-annot out.pdf` (a `--script` ending in `{"quit": true}`
-   closes the window), and look at the window: under both builds, the same
-   view at the same window size should look the same. Put the timings in
-   the bump's commit message and compare them with the last bump's (`git
-   log -- Cargo.toml`). Fix what broke in the same change. Windows CI
+5. Run `cargo fmt --check`, `just clippy` and `cargo test --workspace`,
+   then a UI smoke test: open a corpus PDF with `--timing --selftest-save
+   out.pdf` and with `--selftest-annot out.pdf` (a `--script` ending in
+   `{"quit": true}` closes the window), and look at the window: under both
+   builds, the same view at the same window size should look the same. Put
+   the timings in the bump's commit message and compare them with the last
+   bump's (`git log -- Cargo.toml`). Fix what broke in the same change. Windows CI
    covers the Windows backend; macOS CI builds the macOS one and runs its
    tests, but sheaf-app's window tests are Linux-only, so a change to the
    macOS backend needs a run on a Mac.

@@ -23,6 +23,13 @@ Rules for an oracle:
   against. A tier that needs a tool says so when it's missing, never
   passing in silence (`interop.rs` prints "skipped qpdf" / "skipped
   pdf.js"; corpus tiers panic on a wrong corpus layout).
+- **Out of what ships.** PDFium is linked, since it draws sheaf's pages,
+  but what it answers as an oracle (a page's text, characters and size, a
+  document's kind of form, its appearances flattened, its own save) is
+  `crates/sheaf-render/src/pdfium/oracle.rs`, behind sheaf-render's
+  feature `oracle`. Only dev-dependencies turn it on, sheaf-render's on
+  itself among them, so `cargo test` needs no flag; `just boundaries` and
+  `just clippy` check that the shipped binaries build without it.
 
 ## In use
 
