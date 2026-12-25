@@ -158,34 +158,12 @@ fn write_text(src: &Src, path: &Path, progress: &dyn Progress) -> Result<()> {
 
 /// `page`'s text without the characters outside `visible`, the box it
 /// shows: what a crop hides (an area cut away, a printer's marks) isn't on
-/// the page as it prints. One partly inside is kept. A line with nothing
-/// left is left out whole, and the spaces around what's gone are one; with
-/// nothing hidden it's [`TextPage::text`].
+/// the page as it prints. The family's own text in a rectangle
+/// ([`TextPage::text_in_rect`]): a character partly inside is kept, a line
+/// with nothing left is left out whole, the spaces around what's gone are
+/// one, and with nothing hidden it's [`TextPage::text`].
 fn shown(page: &TextPage, visible: Rect) -> String {
-    let mut out = String::with_capacity(page.text().len());
-    // Where the line being read starts in `out`, and whether some of it is
-    // hidden.
-    let (mut start, mut hid) = (0, false);
-    for c in page.chars() {
-        let b = c.tight_box;
-        if c.generated {
-            let line = &out[start..];
-            if hid && (line.is_empty() || (c.ch == ' ' && line.ends_with(' '))) {
-                if c.ch == '\n' {
-                    hid = false;
-                }
-                continue;
-            }
-        } else if b.x1 < visible.x0 || b.x0 > visible.x1 || b.y1 < visible.y0 || b.y0 > visible.y1 {
-            hid = true;
-            continue;
-        }
-        out.push(c.ch);
-        if c.generated && c.ch == '\n' {
-            (start, hid) = (out.len(), false);
-        }
-    }
-    out
+    page.text_in_rect(visible.into())
 }
 
 /// A page's `text` with no spaces at the ends of its lines nor blank lines
@@ -345,7 +323,7 @@ mod tests {
         assert_eq!(page.text(), whole);
         assert_eq!(within(0.0, 0.0, 612.0, 792.0), whole);
         assert_eq!(within(0.0, 0.0, 612.0, 600.0), "Left middle right\nBelow");
-        assert_eq!(within(190.0, 0.0, 612.0, 600.0), "middle right\n");
+        assert_eq!(within(190.0, 0.0, 612.0, 600.0), "middle right");
         assert_eq!(trimmed(&within(0.0, 0.0, 190.0, 600.0)), "Left\nBelow\n");
         assert_eq!(within(102.0, 470.0, 103.0, 490.0), "B");
         assert_eq!(within(0.0, 0.0, 50.0, 50.0), "");
