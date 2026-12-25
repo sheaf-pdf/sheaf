@@ -902,8 +902,7 @@ mod tests {
     fn a_text_page_reads_in_order_with_its_boxes() {
         let mut page = content::fixture::marked();
         let src = crate::forms::fixture::source(page.bytes());
-        let fonts = content::Fonts::default();
-        let text = src.text_page(0, &fonts).unwrap();
+        let text = src.text_page(0).unwrap();
         let c = PageChars::from_text_page(&text);
         assert_eq!(c.text(0, c.len()), "a\nA\na\ninside\nb\na");
         assert_eq!(c.upright, Rotation::R0);
@@ -915,10 +914,10 @@ mod tests {
         assert_eq!(first(0), at(100.0, 698.0, 10.0));
         assert_eq!(first(1), at(100.0, 678.0, 5.0), "A, drawn as b");
         assert_eq!(first(4), at(100.0, 638.0, 5.0));
-        // Read again in the same fonts, the same; and past the last page,
-        // nothing.
-        assert_eq!(src.text_page(0, &fonts).unwrap(), text);
-        assert!(src.text_page(1, &fonts).unwrap().is_empty());
+        // Read again in the fonts its source kept, the same; and past the
+        // last page, nothing.
+        assert_eq!(src.text_page(0).unwrap(), text);
+        assert!(src.text_page(1).unwrap().is_empty());
     }
 
     /// A space the layout adds has no box, and doesn't count as drawn;

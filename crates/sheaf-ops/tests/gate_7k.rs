@@ -1886,6 +1886,28 @@ fn find_every_page(doc: &Document, pinned: usize) -> (Duration, usize, usize) {
     (took, hits, opened)
 }
 
+/// Find for "Draft" over every page of `doc` as opened, each read from its
+/// source, by a text of its own: the time to its end, and the memory over
+/// it, whose end is what's resident once the walk is done and the
+/// allocator's free pages are handed back, the document still held: what a
+/// Find leaves a document holding, its sources' fonts among it (M18 slice
+/// 27).
+fn find_as_opened(doc: &Document) -> (Duration, Option<Mem>) {
+    let text = Text::new(Arc::new(Realizer::new()));
+    let q = Query::literal("Draft", false).unwrap();
+    let ((took, told), mem) = with_mem(|| {
+        let walk = text.search(doc.state(), q, &ViewInputs::screen());
+        let walked = timed(|| block_on(walk.collect::<Vec<Found>>()));
+        release_free_memory();
+        walked
+    });
+    assert!(
+        matches!(told.last(), Some(Found::Done)),
+        "Find ran to its end"
+    );
+    (took, mem)
+}
+
 /// The middle page `middle` of `doc` with a header and recognized text,
 /// told apart by `run`.
 fn edit_middle(doc: &mut Document, middle: PageId, run: usize) {
@@ -2845,7 +2867,9 @@ impl Progress for GroupsOpened {
 }
 
 /// Slice 14's walks over every page of the synthetic and heavy 7k, with
-/// neither a baseline nor a gate: Find Blank Pages as `sheaf
+/// neither a baseline nor a gate: Find over the file as opened, each page
+/// read from its source, with what it adds to the process's memory and
+/// what it leaves held ([`find_as_opened`]); Find Blank Pages as `sheaf
 /// remove-blanks` runs it, through a pool of its own in the background's
 /// budget, the text of every page without annotations read;
 /// and Find with a header on every page and [`SCREEN_ENGINES`] groups'
@@ -2856,6 +2880,11 @@ impl Progress for GroupsOpened {
 fn text_walks_on_the_synthetic_and_heavy_7k() {
     for kind in [Kind::Synthetic, Kind::Heavy] {
         let path = fixture(kind);
+        // Opened for it alone, so no walk before it has read a font.
+        let (opened_find, opened_mem) = {
+            let doc = sheaf_doc::open::file(&path, None).unwrap().doc;
+            find_as_opened(&doc)
+        };
         let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
         let pool = EnginePool::new().unwrap();
         let views = Views::new(pool.clone());
@@ -2884,6 +2913,9 @@ fn text_walks_on_the_synthetic_and_heavy_7k() {
                 Row::time("Find Blank Pages, every page", blanks, f64::NAN, ""),
                 count("Find Blank Pages, pages found", found),
                 count("Find Blank Pages, engines opened", blanks_opened),
+                Row::time("Find, as opened", opened_find, f64::NAN, ""),
+                Row::added("Find, as opened", opened_mem, f64::NAN, ""),
+                Row::held("Find, as opened", opened_mem),
                 Row::time(&find_what, find, f64::NAN, ""),
                 count(&format!("{find_what}, engines opened"), find_opened),
             ],
@@ -3970,6 +4002,18 @@ impl Row {
             unit: "MB",
             baseline: baseline_mb,
             gate: gate.into(),
+        }
+    }
+
+    /// What `what` left resident past the RSS the process held when it
+    /// started.
+    fn held(what: &str, mem: Option<Mem>) -> Row {
+        Row {
+            what: format!("{what}, RSS held after"),
+            now: mem.map(|m| mb(m.end.saturating_sub(m.start))),
+            unit: "MB",
+            baseline: f64::NAN,
+            gate: String::new(),
         }
     }
 

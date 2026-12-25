@@ -83,6 +83,9 @@ pub struct Source {
     /// each read once, or why it couldn't be ([`Source::field_font`]), at
     /// most [`FIELD_FONTS`] names.
     field_fonts: Mutex<HashMap<Vec<u8>, FieldFontRead>>,
+    /// The fonts its pages' text is read with ([`Source::text_page`]), a
+    /// font its pages share read once: at most [`TEXT_FONTS`] kept.
+    text_fonts: Mutex<Arc<Fonts>>,
     signatures: OnceLock<Arc<Signatures>>,
     /// Whether its earlier revisions hold field values its latest one
     /// doesn't, once asked ([`Source::earlier_values`]).
@@ -95,6 +98,15 @@ pub struct Source {
 /// ([`Source::field_font`]): a form's fields name a handful. Past it a
 /// font is read each time it's asked for.
 pub const FIELD_FONTS: usize = 256;
+
+/// The most fonts a source keeps for its pages' text
+/// ([`Source::text_page`]): past it they're let go together, and those
+/// the next pages draw in are read again. A file's pages share a few
+/// dozen (the heavy 7,000-page fixture has 70, which a Find over it holds
+/// in 4 MB); one put together from many files can have a subset of its
+/// own for every page, and a Find over it would otherwise keep them all
+/// for as long as the document is open.
+pub const TEXT_FONTS: usize = 256;
 
 /// A field's font as a source read it, or why it couldn't.
 pub type FieldFontRead = Result<Arc<FieldFont>, crate::pdf::forms::Error>;
@@ -238,6 +250,7 @@ impl Source {
             outline: OnceLock::new(),
             form: OnceLock::new(),
             field_fonts: Mutex::default(),
+            text_fonts: Mutex::default(),
             signatures: OnceLock::new(),
             earlier_values: OnceLock::new(),
             refused: AtomicBool::new(false),
@@ -384,23 +397,45 @@ impl Source {
     }
 
     /// Page `index`'s text, laid out ([`page_text()`]): what the
-    /// file's own page draws, nothing of sheaf's on it. `fonts` is this
-    /// source's, kept by who reads its pages, so a font they share is read
-    /// once. Read each time it's asked for, its streams without keeping
-    /// them. Past the last page, a page's with nothing on it.
-    pub fn text_page(&self, index: u32, fonts: &Fonts) -> Result<TextPage, PageTextError> {
+    /// file's own page draws, nothing of sheaf's on it. Its fonts are read
+    /// with the source's own, which it keeps for its pages' text, so a font
+    /// they share is read once whoever reads them, and never by another
+    /// source's numbers; at most [`TEXT_FONTS`] are kept. Read each time
+    /// it's asked for, its streams without keeping them. Past the last
+    /// page, a page's with nothing on it.
+    pub fn text_page(&self, index: u32) -> Result<TextPage, PageTextError> {
         let (contents, resources) = self.page(index).map_or((&[][..], None), |page| {
             (&page.contents[..], page.resources.as_deref())
         });
         let rotation = self.geom(index).rotate;
-        page_text(
+        let fonts = self.text_fonts().clone();
+        let text = page_text(
             &self.pdf,
             contents,
             resources,
             rotation,
             &self.limits,
-            fonts,
-        )
+            &fonts,
+        );
+        // Past the bound, the next page starts with none: another reader
+        // may have let them go already, and then they aren't these.
+        if fonts.len() > TEXT_FONTS {
+            let mut kept = self.text_fonts();
+            if Arc::ptr_eq(&kept, &fonts) {
+                *kept = Arc::default();
+            }
+        }
+        text
+    }
+
+    fn text_fonts(&self) -> std::sync::MutexGuard<'_, Arc<Fonts>> {
+        (self.text_fonts.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many fonts it keeps for its pages' text.
+    #[cfg(test)]
+    pub(crate) fn text_fonts_kept(&self) -> usize {
+        self.text_fonts().len()
     }
 
     /// Whether page `index`'s blocks have been read.

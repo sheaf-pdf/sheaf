@@ -21,25 +21,21 @@ use crate::pdf::gfx::TextPage;
 impl Realizer {
     /// Page `page` of `st`'s text as it draws under `inputs`, laid out
     /// ([`content::page_text`](content::page_text())): its source page's,
-    /// read with `fonts`, that source's as its reader keeps them, when the
-    /// page is [`untouched`]; otherwise its delta's, whose fonts are read
-    /// for it alone. It waits on no engine, and is read each time it's
-    /// asked for; the delta is kept, as a group's engine's is. An error
-    /// for a page `st` hasn't got, or one whose content doesn't read.
+    /// read with the fonts its source keeps
+    /// ([`Source::text_page`](crate::Source::text_page)), when the page is
+    /// [`untouched`]; otherwise its delta's, whose fonts are read for it
+    /// alone, its objects' numbers being its own. It waits on no engine,
+    /// and is read each time it's asked for; the delta is kept, as a
+    /// group's engine's is. An error for a page `st` hasn't got, or one
+    /// whose content doesn't read.
     ///
     /// The layers `inputs` turn off have their text all the same.
-    pub fn page_text(
-        &self,
-        st: &DocState,
-        page: PageId,
-        inputs: &ViewInputs,
-        fonts: &Fonts,
-    ) -> Result<TextPage> {
+    pub fn page_text(&self, st: &DocState, page: PageId, inputs: &ViewInputs) -> Result<TextPage> {
         if !untouched(st, page, inputs) {
             return self.text_of_delta(st, page, inputs);
         }
         let base = &(st.def(page)).context("a page of the document")?.base;
-        Ok(base.src.text_page(base.index, fonts)?)
+        Ok(base.src.text_page(base.index)?)
     }
 
     /// [`page_text`](Realizer::page_text) read from the page's delta,

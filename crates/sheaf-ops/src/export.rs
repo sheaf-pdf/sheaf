@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use in_progress::Progress;
-use sheaf_doc::content::Fonts;
 use sheaf_doc::export::{ExportFrom, read_printed};
 use sheaf_doc::geom::Rect;
 use sheaf_doc::pdf::gfx::TextPage;
@@ -159,15 +158,13 @@ impl Pictures {
 /// lays it out in, into one UTF-8 file. Pages are separated by a form feed
 /// on a line of its own, which `less` and printers treat as a page break.
 fn write_text(src: &Src, path: &Path, progress: &dyn Progress) -> Result<()> {
-    // The pages' fonts, each read once.
-    let fonts = Fonts::default();
     let mut out = String::new();
     for i in 0..src.page_count() {
         progress.check()?;
         if i > 0 {
             out.push_str("\u{c}\n");
         }
-        let page = src.text_page(i, &fonts);
+        let page = src.text_page(i);
         let page = page.with_context(|| format!("reading the text of page {}", i + 1))?;
         out.push_str(&trimmed(&shown(&page, src.geom(i).visible())));
         progress.set(u64::from(i) + 1);
@@ -358,7 +355,7 @@ mod tests {
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
         let src = read_printed(bytes.into()).unwrap();
-        let page = src.text_page(0, &Fonts::default()).unwrap();
+        let page = src.text_page(0).unwrap();
         let within = |x0, y0, x1, y1| shown(&page, Rect::new(x0, y0, x1, y1));
         let whole = "Slug line\nLeft middle right\nBelow";
         assert_eq!(page.text(), whole);

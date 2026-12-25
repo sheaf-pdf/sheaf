@@ -32,7 +32,6 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::executor::block_on;
-use sheaf_doc::content::Fonts;
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::geom::{Affine, Geom};
 use sheaf_doc::materialize::How;
@@ -1156,7 +1155,6 @@ fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>
         let chars = chars.into_iter().map(|c| (c.ch, c.rect, c.angle));
         Ok(PageChars::from_engine(chars))
     };
-    let fonts = Fonts::default();
     let mut group: Option<(EngineKey, PdfiumEngine)> = None;
     let mut realized = |copy| -> anyhow::Result<PageChars> {
         let view = realizer.view(&snap.state, copy, &o.inputs)?;
@@ -1176,7 +1174,7 @@ fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>
             continue;
         };
         let ours = TextService::chars(&text, &snap, copy, &o);
-        let source = (primary.text_page(index, &fonts)).map(|t| PageChars::from_text_page(&t));
+        let source = (primary.text_page(index)).map(|t| PageChars::from_text_page(&t));
         let compared: [(&str, anyhow::Result<PageChars>, anyhow::Result<PageChars>); 2] = [
             ("PDFium", realized(copy), Ok(theirs)),
             (

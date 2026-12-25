@@ -1042,3 +1042,61 @@ fn a_field_font_s_read_is_kept_unless_the_source_s_io_failed() {
     let io = Err(Error::Unreadable(Unreadable::new(id, Why::Source, "no")));
     assert!(!super::keeps(&io));
 }
+
+/// The fonts a source keeps for its pages' text: one its pages share is
+/// read once, whoever reads them, and past [`TEXT_FONTS`](super::TEXT_FONTS)
+/// they're let go together, so a file with a font to every page keeps no
+/// more than the bound of them however many pages are read. A page reads
+/// the same with its font kept or read again.
+#[test]
+fn a_source_keeps_its_text_fonts_within_a_bound() {
+    let bound = super::TEXT_FONTS as u32;
+    let pages = bound * 2 + 40;
+    // Page i is object 10 + 3i, its content the next and its own font the
+    // one after; every page draws in the font they share, 3, too.
+    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", 10 + 3 * i)).collect();
+    let tree = format!(
+        "<< /Type /Pages /Kids [{}] /Count {pages} /MediaBox [0 0 612 792] >>",
+        kids.join(" ")
+    );
+    let mut objects = vec![catalog(), object(2, &tree), object(3, font)];
+    for i in 0..pages {
+        let at = 10 + 3 * i;
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R \
+             /Resources << /Font << /Own {} 0 R /All 3 0 R >> >> >>",
+            at + 1,
+            at + 2
+        );
+        let content = format!("BT /Own 12 Tf 72 700 Td (page {i}) Tj /All 12 Tf ( of them) Tj ET");
+        let dict = format!("/Length {}", content.len());
+        objects.push(object(at, &page));
+        objects.push((at + 1, stream(&dict, content.as_bytes())));
+        objects.push(object(at + 2, font));
+    }
+    let src = open(&objects).unwrap();
+    assert_eq!(src.page_count(), pages);
+    assert_eq!(src.text_fonts_kept(), 0);
+
+    // Two pages' fonts, and the one they share once.
+    let first = src.text_page(0).unwrap();
+    assert_eq!(first.text(), "page 0 of them");
+    src.text_page(1).unwrap();
+    src.text_page(0).unwrap();
+    assert_eq!(src.text_fonts_kept(), 3);
+
+    let mut most = 0;
+    for i in 0..pages {
+        let text = src.text_page(i).unwrap();
+        assert_eq!(text.text(), format!("page {i} of them"));
+        let kept = src.text_fonts_kept();
+        assert!(kept <= super::TEXT_FONTS, "{kept} kept after page {i}");
+        most = most.max(kept);
+    }
+    // They were kept up to the bound, and let go at it, twice.
+    assert_eq!(most, super::TEXT_FONTS);
+    assert!(src.text_fonts_kept() < 60, "{}", src.text_fonts_kept());
+    // Read again, with its font let go since, the first page is as it was.
+    assert_eq!(src.text_page(0).unwrap(), first);
+}

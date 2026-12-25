@@ -106,7 +106,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use sheaf_doc::content::interp::GfxError;
-use sheaf_doc::content::{ContentFault, Fonts, PageTextError};
+use sheaf_doc::content::{ContentFault, PageTextError};
 use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::pdf::gfx::TextPage;
 use sheaf_doc::store::{BlobKind, Store};
@@ -728,14 +728,13 @@ fn file(path: &str, set: &str, read: Read) -> File {
         ));
     }
     let mut theirs = read.theirs.unwrap_or_default().into_iter();
-    let fonts = Fonts::default();
     for i in 0..their_pages.max(our_pages).unwrap_or(0) {
         let theirs = theirs.next().flatten().map(Side::pdfium);
         let compared = catch_unwind(AssertUnwindSafe(|| {
             let ours = match &src {
                 Err(_) => Err("unread:unopened"),
                 Ok(_) if Some(i) >= our_pages => Err("unread:no-page"),
-                Ok(src) => (src.text_page(i as u32, &fonts))
+                Ok(src) => (src.text_page(i as u32))
                     .map(|text| Side::family(&text))
                     .map_err(|e| unread(&e)),
             };

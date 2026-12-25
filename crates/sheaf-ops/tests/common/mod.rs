@@ -29,7 +29,6 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use image::GrayImage;
-use sheaf_doc::content::Fonts;
 use sheaf_doc::export::{Export, ExportFrom, Out};
 use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::forms::fixture::{Form, Rect, source};
@@ -728,9 +727,9 @@ pub fn read_apart(
         .open(r.segments.concat().into(), kind)
         .context("opening the realization")?;
     let theirs = realized
-        .text_page(view.index, &Fonts::default())
+        .text_page(view.index)
         .context("reading the realization")?;
-    let ours = realizer.page_text(st, page, inputs, &Fonts::default())?;
+    let ours = realizer.page_text(st, page, inputs)?;
     let delta = realizer.delta_text(st, page, inputs)?;
     for (what, ours) in [("as the product reads it", &ours), ("its delta", &delta)] {
         if *ours == theirs {

@@ -27,7 +27,6 @@
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`).
 
-use sheaf_doc::content::Fonts;
 use sheaf_doc::content::fixture::{self, FALLBACK_TEXT};
 use sheaf_doc::forms::fixture as forms;
 use sheaf_doc::geom::Affine;
@@ -88,9 +87,8 @@ const GUESSED: &[(&str, usize, &[usize])] = &[
 /// Each page of `bytes` as the family reads it.
 fn family(bytes: &[u8]) -> Vec<PageChars> {
     let src = forms::source(bytes.to_vec());
-    let fonts = Fonts::default();
     (0..src.page_count())
-        .map(|i| src.text_page(i, &fonts).expect("its text"))
+        .map(|i| src.text_page(i).expect("its text"))
         .map(|text| PageChars::from_text_page(&text))
         .collect()
 }
@@ -444,7 +442,7 @@ fn spaces_and_lines_are_pdfium_s() {
         let theirs = theirs.replace("\r\n", "\n").replace('\u{2}', "");
         assert_eq!(theirs, *expected, "PDFium: {content}");
         let src = forms::source(bytes);
-        let ours = src.text_page(0, &Fonts::default()).expect("its text");
+        let ours = src.text_page(0).expect("its text");
         assert_eq!(ours.text_dehyphenated(), *expected, "the family: {content}");
     }
 }
@@ -457,7 +455,7 @@ fn both(content: &str, degrees: i64) -> [String; 2] {
     let theirs = engine.page_chars(PageIndex(0)).expect("its characters");
     let theirs: String = theirs.iter().map(|c| c.ch).collect();
     let src = forms::source(bytes);
-    let ours = src.text_page(0, &Fonts::default()).expect("its text");
+    let ours = src.text_page(0).expect("its text");
     [ours.text().to_string(), theirs.replace("\r\n", "\n")]
 }
 

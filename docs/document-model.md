@@ -4834,7 +4834,7 @@ pub struct TextOpts { pub inputs: ViewInputs }
 pub enum Query { Literal { query: String, match_case: bool }, Pattern(Arc<Regex>) }
 impl PageChars { pub fn find(&self, q: &Query) -> Vec<TextHit>; pub fn text_len(&self) -> usize; }
 impl Realizer {                                       // sheaf_doc::realize
-    pub fn page_text(&self, st, page, inputs, fonts: &Fonts) -> Result<TextPage>;
+    pub fn page_text(&self, st, page, inputs) -> Result<TextPage>;
 }
 pub struct Text { .. }                                // sheaf_ops::text, impl TextService
 impl Text {
@@ -4853,7 +4853,10 @@ characters its content draws, its forms' too, in reading order, with the
 spaces and line breaks PDFium puts between them. It's read past the
 file's damage: a form, a font or a content stream that doesn't read or
 decode draws nothing, and the page has the rest of its text; I/O, a
-password or a cap fails it. Each character has a box in the page's user
+password or a cap fails it. An untouched page's fonts are its source's,
+which keeps them for its pages to share (`Source::text_page`, at most
+`TEXT_FONTS` of them, let go together past it); an edited page's are
+read with it. Each character has a box in the page's user
 space (PageSpace, §5), turned as it's drawn, and `PageChars` keeps the
 box's bounds and the angle of its bottom edge, counter-clockwise; one the
 layout adds (a space between words, a line break) has no box. Where no

@@ -13,9 +13,8 @@
 //! duplicate too, is read once. Its key changes with anything it draws, so
 //! an edit to it reads it again, and §10.5's cache of untouched pages by
 //! source and index is this one: an untouched page's key is its base
-//! page's. A source's fonts are kept too, for its untouched pages to
-//! share; an edited page's are read with it, its objects' numbers being
-//! its own.
+//! page's. An untouched page's fonts are its source's, which keeps them
+//! for its pages to share; an edited page's are read with it.
 //!
 //! **Where it's read.** [`TextService::chars`] reads on its caller's
 //! thread, which may wait. [`Text::chars`] and [`Text::search`] don't
@@ -32,9 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc as stream, oneshot};
-use sheaf_doc::content::Fonts;
 use sheaf_doc::realize::{Realizer, ViewInputs};
-use sheaf_doc::store::BlobId;
 use sheaf_doc::{
     DocState, PageChars, PageId, Query, RenderKey, Snapshot, TextHit, TextOpts, TextService,
 };
@@ -101,21 +98,13 @@ impl Kept {
 struct Reader {
     realizer: Arc<Realizer>,
     kept: Arc<Mutex<Kept>>,
-    /// Each source's fonts, as its untouched pages were read with.
-    fonts: Arc<Mutex<HashMap<BlobId, Arc<Fonts>>>>,
 }
 
 impl Reader {
     /// Page `page` of `st`'s characters under `inputs`, read now.
     fn read(&self, st: &DocState, page: PageId, inputs: &ViewInputs) -> Result<PageChars> {
         guarded("reading a page's text", || {
-            let def =
-                (st.def(page)).with_context(|| format!("{page:?} isn't a page of the document"))?;
-            let fonts = lock(&self.fonts)
-                .entry(def.base.src.id())
-                .or_default()
-                .clone();
-            let text = self.realizer.page_text(st, page, inputs, &fonts)?;
+            let text = self.realizer.page_text(st, page, inputs)?;
             Ok(PageChars::from_text_page(&text))
         })
     }
@@ -240,7 +229,6 @@ impl Text {
             reader: Reader {
                 realizer,
                 kept: Arc::default(),
-                fonts: Arc::default(),
             },
             asks: Arc::default(),
         }
