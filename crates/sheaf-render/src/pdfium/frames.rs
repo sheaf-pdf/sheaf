@@ -6,6 +6,8 @@
 //! mapping is the one to match. Skips without the corpus, but for a
 //! fixture's characters.
 
+use std::sync::Arc;
+
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::geom::Geom;
 use sheaf_doc::store::BlobKind;

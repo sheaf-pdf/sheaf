@@ -8,9 +8,15 @@
 //! on: sheaf as it ships asks PDFium for pixels alone (`just boundaries`
 //! and `just clippy` hold that).
 
+use std::sync::Arc;
+
 use sheaf_doc::pdf::forms::FormKind;
-use sheaf_doc::pdf::render::pdfium::PdfiumLock;
+use sheaf_doc::pdf::render::pdfium::{PdfiumDoc, PdfiumLock};
+use sheaf_doc::pdf::render::{RenderedDoc, Segments};
 use sheaf_edit::Box2;
+use sheaf_image::raster::PixelFormat;
+
+use crate::engine::{Pages, loaded};
 
 use super::*;
 
@@ -32,7 +38,58 @@ pub struct EngineChar {
 /// [`PdfiumEngine::page_chars`]).
 pub type PageCharList = Vec<EngineChar>;
 
+/// A document open in PDFium, as the adapter's own type ([`PdfiumDoc`]), so
+/// that PDFium can be asked about it too. It draws as [`EngineDoc`] does
+/// under [`RenderEngine::Pdfium`], by the same code. Dropped, it closes
+/// itself under the lock.
+pub struct PdfiumEngine {
+    doc: PdfiumDoc,
+}
+
 impl PdfiumEngine {
+    /// Open a file already in memory, sharing the buffer.
+    pub fn open_bytes(bytes: Arc<[u8]>, password: Option<&str>) -> Result<Self> {
+        Self::open_segments(vec![bytes], password)
+    }
+
+    /// Open a file read from `segments` one after another, as
+    /// [`EngineDoc::open_segments`] does.
+    pub fn open_segments(segments: Vec<Arc<[u8]>>, password: Option<&str>) -> Result<Self> {
+        let source = Arc::new(Segments::new(segments));
+        let doc = backend()?.open_doc(source, password.as_slice());
+        let doc = loaded(RenderEngine::Pdfium, doc)?;
+        Ok(Self { doc })
+    }
+
+    fn pages(&self) -> Pages<'_> {
+        Pages {
+            engine: RenderEngine::Pdfium,
+            doc: &self.doc,
+        }
+    }
+
+    /// [`EngineDoc::draw`].
+    pub fn draw(
+        &self,
+        page: PageIndex,
+        size: PageSize,
+        job: Job,
+        format: PixelFormat,
+        draw: Draw,
+    ) -> Result<Raster> {
+        Ok(self.pages().draw(page, || Ok(size), job, format, draw)?.0)
+    }
+
+    /// [`EngineDoc::render_transparent`].
+    pub fn render_transparent(
+        &self,
+        page: PageIndex,
+        size: PageSize,
+        width: u32,
+    ) -> Result<Raster> {
+        self.pages().transparent(page, size, width)
+    }
+
     /// The PDFium document, for sheaf's own calls on it: each made,
     /// and what it gives used and dropped, under the lock.
     pub(super) fn document(&self) -> &PdfDocument<'static> {
@@ -177,8 +234,8 @@ impl PdfiumEngine {
         format: PixelFormat,
         draw: Draw,
     ) -> Result<Raster> {
-        let tile = Tile::of(job, || self.page_size(page))?;
-        self.drawn(page, tile, draw, WHITE, format)
+        let size = || self.page_size(page);
+        Ok(self.pages().draw(page, size, job, format, draw)?.0)
     }
 
     /// Page `page` drawn as [`render_appearances`] draws it. It

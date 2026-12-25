@@ -72,8 +72,7 @@ use sheaf_edit::PageSize;
 use sheaf_image::raster::PixelFormat;
 use sheaf_util::guarded;
 
-use crate::pdfium::PdfiumEngine;
-use crate::{Draw, Job, PageIndex, RenderRequest, Rendered, is_refused};
+use crate::{Draw, EngineDoc, Job, PageIndex, RenderEngine, RenderRequest, Rendered, is_refused};
 
 /// The screen's group and patch engines at most, pinned ones included:
 /// two groups for each pane of a split window and two for the thumbnail
@@ -413,7 +412,7 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
 
 /// An open engine.
 struct Slot {
-    engine: PdfiumEngine,
+    engine: EngineDoc,
     alive: Arc<Alive>,
     base: bool,
     budget: Budget,
@@ -557,7 +556,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
             .map(|s| s.len())
             .sum();
         let engine = guarded("opening the engine", || {
-            PdfiumEngine::open_segments(segments, password.as_deref())
+            EngineDoc::open_segments(RenderEngine::Pdfium, segments, password.as_deref())
         })?;
         Ok(Slot {
             engine,

@@ -14,18 +14,23 @@
 //! failure, not that none is left; a lock across every use stays, and
 //! the note on `sheaf_render::pdfium::backend` says why.
 //!
+//! The pure-Rust engine holds no lock (M18 slice 28), so one document of its
+//! draws on several threads at once, as the pool will ask it to: each page
+//! must come out as one thread drawing them in turn has it.
+//!
 //! The documents are forms built in code, and some of the forms in Greg's
 //! corpus when it's there (see `sheaf_doc::forms::corpus`).
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 
 use sheaf_doc::forms::corpus::Corpus;
 use sheaf_doc::forms::fixture::{self, Form};
+use sheaf_edit::{PageSize, Rotation};
 use sheaf_image::raster::PixelFormat;
-use sheaf_render::PageIndex;
 use sheaf_render::pdfium::{PdfiumEngine, render_appearances};
+use sheaf_render::{Draw, EngineDoc, Job, PageIndex, RenderEngine};
 
 const THREADS: usize = 8;
 
@@ -148,5 +153,75 @@ fn documents_open_from_several_threads() {
     // And PDFium still opens them from one thread.
     for (name, bytes) in &docs {
         use_document(bytes, false).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+    }
+}
+
+/// Pages of the pure-Rust engine's documents drawn at once.
+const PAGES: u32 = 12;
+
+/// One document of the pure-Rust engine, drawn first by several threads at
+/// once, each every page from a different one on, whole and a turned tile:
+/// every render holds the bytes another opening of it gives one thread
+/// drawing in turn. Each round's document is a fresh one, so the threads
+/// meet over what a first draw reads and keeps (its fonts among them).
+#[test]
+fn one_rust_document_draws_alike_from_several_threads_at_once() {
+    let mut form = Form::new(PAGES as usize);
+    for page in 0..PAGES as usize {
+        for i in 0..12 {
+            let id = form.text(&format!("p{page}.f{i}"), page, fixture::row(i));
+            form.fill(id, &format!("page {page}, field {i}"));
+        }
+    }
+    let bytes: Arc<[u8]> = form.bytes().into();
+    let open = || EngineDoc::open_segments(RenderEngine::Rust, vec![bytes.clone()], None).unwrap();
+    let size = PageSize {
+        width: 612.0,
+        height: 792.0,
+    };
+    let draw = |doc: &EngineDoc, page: u32| {
+        let whole = Job::Page {
+            width: 300,
+            rotation: Rotation::R0,
+        };
+        let tile = Job::Tile {
+            page_width: 1584,
+            page_height: 1224,
+            x: 200,
+            y: 100,
+            w: 512,
+            h: 512,
+            rotation: Rotation::R90,
+        };
+        [whole, tile].map(|job| {
+            let format = PixelFormat::Bgra;
+            (doc.draw(PageIndex(page), size, job, format, Draw::ALL))
+                .unwrap()
+                .data
+        })
+    };
+    let alone = open();
+    let want: Vec<_> = (0..PAGES).map(|page| draw(&alone, page)).collect();
+    // The pages differ, so a page drawn for another would show.
+    for (i, a) in want.iter().enumerate() {
+        assert!(want[..i].iter().all(|b| a != b), "page {i} is another's");
+    }
+    for round in 0..ROUNDS {
+        let doc = open();
+        let start = Barrier::new(THREADS);
+        std::thread::scope(|s| {
+            for t in 0..THREADS as u32 {
+                let (doc, start, want, draw) = (&doc, &start, &want, &draw);
+                s.spawn(move || {
+                    start.wait();
+                    for page in (0..PAGES).map(|i| (i + t) % PAGES) {
+                        assert!(
+                            draw(doc, page) == want[page as usize],
+                            "round {round}, thread {t}: page {page} isn't as it draws alone"
+                        );
+                    }
+                });
+            }
+        });
     }
 }

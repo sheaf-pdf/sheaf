@@ -1333,6 +1333,12 @@ const RETIRED_M18: &[(&str, u8)] = &[
     ("pool::Segments", 25),
     ("pdfium::placed", 25),
     ("pdfium::turn", 25),
+    // A file drawn outside the pool is `sheaf_render::Pictures`, which takes
+    // the engine to draw it by; and how a page is asked for is one code for
+    // both engines (sheaf-render's `engine::Pages`), the tests' typed PDFium
+    // engine's too, which has no drawing of its own.
+    ("pdfium::Pictures", 28),
+    ("pdfium::PdfiumEngine::drawn", 28),
 ];
 
 /// The ledgers, with the words a hit names its slice by.
@@ -1349,6 +1355,11 @@ const LEDGERS: &[(&[(&str, u8)], &str)] = &[
 /// Last segments only a path matches: names the new design uses again
 /// (§17), and words common enough to name other things.
 const QUALIFIED_ONLY: &[&str] = &[
+    // `sheaf_render::Pictures`, at the crate's root, and what else draws
+    // (its `engine::Pages::drawn`, tests' helpers): not `pdfium`'s, nor
+    // `PdfiumEngine`'s own (M18 slice 28).
+    "Pictures",
+    "drawn",
     // What Find and the command palette look for, and the walks over an
     // object, a page tree or bookmarks: not the engine pool's (M18 slice
     // 27).

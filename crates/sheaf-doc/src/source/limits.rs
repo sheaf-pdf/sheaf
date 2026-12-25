@@ -1,9 +1,10 @@
 //! The caps every reader of a source runs under: one value for all of
 //! them. The PDF layer's crates take three bounds from a caller
 //! ([`Bounds`]: one stream's bytes, a call's memory and its work), and
-//! stop at constants of their own for everything else; the two places that
+//! stop at constants of their own for everything else; the three places that
 //! give them sheaf's are [`ContentLimits::bounds`], for a page's content
-//! and what draws it, and [`Limits::reading`], for the rest of a file.
+//! as sheaf reads and edits it, [`Limits::reading`], for the rest of a file,
+//! and [`Limits::rendering`], for a page drawn by the layer's own engine.
 //! Each call into the layer has a budget of its own from them.
 
 use crate::pdf::{Bounds, ReadLimits};
@@ -17,6 +18,7 @@ pub struct Limits {
     pub reader: ReadLimits,
     pub forms: FormLimits,
     pub content: ContentLimits,
+    pub render: RenderLimits,
 }
 
 /// The caps on reading a form (`forms::read`): past one, the form is
@@ -91,6 +93,20 @@ impl ContentLimits {
     }
 }
 
+/// The caps on drawing a page by the PDF layer's own engine: past one, the
+/// render fails. PDFium's memory and time are its own. They are over
+/// [`ContentLimits`]' because a page is drawn with its images: a scan of an
+/// A4 page at 600 dpi decodes to 104 MB, so three on a page would pass
+/// those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderLimits {
+    /// What one render may decode and allocate, in bytes; and, apart from
+    /// that, what an open document keeps of the streams it decoded.
+    pub memory: usize,
+    /// The steps one render takes, as [`ContentLimits::work`] counts them.
+    pub work: u64,
+}
+
 impl Limits {
     /// These caps as the PDF layer reads what isn't content under them (a
     /// name or number tree, an annotation, an XMP packet): its defaults,
@@ -99,6 +115,17 @@ impl Limits {
     #[must_use]
     pub const fn reading(&self) -> Bounds {
         Bounds::DEFAULT.with_stream_bytes(self.reader.max_decompressed)
+    }
+
+    /// These caps as the PDF layer's own engine draws under them:
+    /// [`RenderLimits`], with a stream as long as any of a source's, as
+    /// [`reading`](Self::reading) has it.
+    #[must_use]
+    pub const fn rendering(&self) -> Bounds {
+        Bounds::DEFAULT
+            .with_stream_bytes(self.reader.max_decompressed)
+            .with_memory(self.render.memory)
+            .with_work(self.render.work)
     }
 
     pub const DEFAULT: Limits = Limits {
@@ -123,6 +150,10 @@ impl Limits {
             decompressed: 256 << 20,
             work: 1 << 28,
         },
+        render: RenderLimits {
+            memory: 2 << 30,
+            work: 1 << 30,
+        },
     };
 }
 
@@ -146,14 +177,27 @@ mod tests {
             "a page's content"
         );
         assert_eq!(lim.reading(), Bounds::DEFAULT, "the rest of a file");
+        assert_eq!(
+            lim.rendering(),
+            with(256 << 20, 2 << 30, 1 << 30),
+            "a page drawn"
+        );
 
         let mut moved = lim;
         moved.content.decompressed = 7;
         assert_eq!(moved.content.bounds(), with(7, 7, 1 << 28));
         assert_eq!(moved.reading(), lim.reading());
+        assert_eq!(moved.rendering(), lim.rendering());
         moved.content.work = 9;
         assert_eq!(moved.content.bounds(), with(7, 7, 9));
         moved.reader.max_decompressed = 11;
+        assert_eq!(moved.content.bounds(), with(7, 7, 9));
+        assert_eq!(moved.reading(), Bounds::DEFAULT.with_stream_bytes(11));
+        assert_eq!(moved.rendering(), with(11, 2 << 30, 1 << 30));
+        moved.render.memory = 13;
+        assert_eq!(moved.rendering(), with(11, 13, 1 << 30));
+        moved.render.work = 15;
+        assert_eq!(moved.rendering(), with(11, 13, 15));
         assert_eq!(moved.content.bounds(), with(7, 7, 9));
         assert_eq!(moved.reading(), Bounds::DEFAULT.with_stream_bytes(11));
     }

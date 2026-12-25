@@ -4367,7 +4367,7 @@ not by what the overlay writes: `PageView.annots` is PDFium's
 form's widgets, which PDFium draws only that way, slice 2), and a render
 without widgets goes by a matrix that places the page where the
 `FFLDraw` path does, from PDFium's own size of it, at every rotation and
-for tiles (`PdfiumEngine::draw(page, size, job, format, Draw)`, which the
+for tiles (`EngineDoc::draw(page, size, job, format, Draw)`, which the
 PDF family's PDFium adapter draws since M18 slice 25). Placed alike, the
 two are not always drawn alike: PDFium's two calls may draw the same
 content otherwise. Per-id hiding and
@@ -4623,7 +4623,7 @@ with that document's realizer. A request names its engine and how to
 open it (`Target { engine, open: Opener, budget }`): the opener gives the
 engine's segments and password (a source's bytes; the bytes and a section
 after them; or a file of its own), read as one file across the segments'
-boundary by `PdfiumEngine::open_segments`, with no copy (the PDF family's
+boundary by `EngineDoc::open_segments`, with no copy (the PDF family's
 `Segments`, a `ByteSource` over the buffers, since M18 slice 25; sheaf's
 own `Read + Seek` before, slice 2); `Opener::base` or
 `overlay` says whether it's a base engine; and its probe says whether the
@@ -5040,7 +5040,7 @@ there (`sheaf_print::submit(job, Arc<[u8]>)`): CUPS runs `lp <options>
 -`, reading the job on its stdin from a thread of its own while `lp`'s
 output is read (a failed `lp` says why first; a write that fails after
 `lp` succeeded fails the job), and GDI opens the bytes with
-`PdfiumEngine::open_bytes`, each page placed by the size sheaf reads of
+`Pictures::of`, each page placed by the size sheaf reads of
 it (`export::read_printed`, M18 slice 27). That was
 `PdfiumEngine::open(path)`'s last use, and it's gone: PDFium opens only bytes. Print preview draws through
 the views (slice 13), and image export (PNG, TIFF) renders the print

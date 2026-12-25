@@ -19,6 +19,7 @@ use sheaf_doc::serialize::fixture::{
 };
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::{Src, Store};
+use sheaf_image::raster::PixelFormat;
 
 use super::bookmarks::bookmarks;
 use super::*;

@@ -18,8 +18,7 @@ use sheaf_doc::{PAGES, PageId, Src};
 use sheaf_edit::Rotation;
 use sheaf_image::encode::{TiffPage, TiffWriter};
 use sheaf_image::raster::{PixelFormat, Raster};
-use sheaf_render::pdfium::Pictures;
-use sheaf_render::{Draw, Job};
+use sheaf_render::{Draw, Job, Pictures, RenderEngine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -98,7 +97,7 @@ pub fn run(from: &ExportFrom, job: &ExportJob, progress: &dyn Progress) -> Resul
         write_text(&src, &path, progress)?;
         return Ok(vec![path]);
     }
-    let pictures = Pictures::of(src)?;
+    let pictures = Pictures::of(src, RenderEngine::Pdfium)?;
     if let Format::Tiff(mode) = job.format {
         let path = job.dir.join(format!("{}.tif", job.stem));
         write_tiff(&pictures, job.dpi, mode, &path, progress)?;
