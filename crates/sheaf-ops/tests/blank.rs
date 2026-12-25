@@ -36,7 +36,7 @@ use sheaf_ops::session::Session;
 use sheaf_ops::text::Text;
 use sheaf_ops::views::{ViewPages, Views};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, Job, PageIndex, is_refused};
+use sheaf_render::{Budget, Job, PageIndex, RenderEngine, is_refused};
 
 use common::Blind;
 
@@ -116,7 +116,7 @@ fn scratch(name: &str) -> PathBuf {
 /// The blank pages among `pages` of `doc` (none: every page), each read
 /// as views of the test's own draw it.
 fn found(doc: &Document, pages: Option<&[usize]>, params: BlankParams) -> Vec<Candidate> {
-    let views = Views::start().unwrap();
+    let views = Views::start(RenderEngine::Pdfium).unwrap();
     sheaf_ops::blank::find(&doc.snapshot(), &views, pages, params, &NoProgress).unwrap()
 }
 
@@ -226,7 +226,7 @@ fn an_unsaved_header_leaves_a_blank_page_blank() {
     header.texts[4] = "Exhibit 12".into();
     doc.commit_ops(vec![fx::set_header(header, None)], "Header")
         .unwrap();
-    let views = Views::start().unwrap();
+    let views = Views::start(RenderEngine::Pdfium).unwrap();
     let (st, empty, screen) = (doc.state(), doc.page(1).unwrap(), ViewInputs::screen());
     let job = Job::Page {
         width: 510,
@@ -376,7 +376,10 @@ fn a_removal_that_asks_writes_neither_file() {
 fn ocr_skips_text_on_a_source_pdfium_refuses() {
     let dir = scratch("ocr-refused");
     let doc = opened(&dir, "refused.pdf", revision_cut_out(mixed()));
-    let pages = Arc::new(ViewPages::new(Views::start().unwrap(), doc.snapshot()));
+    let pages = Arc::new(ViewPages::new(
+        Views::start(RenderEngine::Pdfium).unwrap(),
+        doc.snapshot(),
+    ));
     let order = doc.state().order().clone();
     let req = OcrRequest {
         pages: order.iter().map(|&p| pages.page(p).unwrap()).collect(),

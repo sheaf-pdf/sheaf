@@ -55,7 +55,7 @@ use sheaf_edit::{Anchor, AnnotRef, BlobSel, MarkPatch, NewMark, Op, PageRef, Pag
 use sheaf_image::raster::PixelFormat;
 use sheaf_ops::text::{Found, Text};
 use sheaf_ops::views::Views;
-use sheaf_render::{Budget, EnginePool, Job, Owner, Rendered, is_refused};
+use sheaf_render::{Budget, EnginePool, Job, Owner, RenderEngine, Rendered, is_refused};
 
 use crate::comments_panel::ExportKind;
 use crate::{
@@ -600,7 +600,8 @@ impl Doc {
 /// on its one worker, started with the first document.
 pub(crate) fn engines() -> EnginePool<EngineKey> {
     static POOL: OnceLock<EnginePool<EngineKey>> = OnceLock::new();
-    let pool = POOL.get_or_init(|| EnginePool::new().expect("the render thread starts"));
+    let pool = POOL
+        .get_or_init(|| EnginePool::new(RenderEngine::Pdfium).expect("the render thread starts"));
     pool.clone()
 }
 

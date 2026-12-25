@@ -4617,10 +4617,12 @@ its worker, so a group's assembly delays other renders by its time.
 ### The engine pool
 
 `EnginePool<K>` (sheaf-render) is one worker thread (`sheaf-render`) for
-every engine of every document: the app makes one for the process
-(`docview::engines()`), and each document's `Views` (sheaf-ops) pairs it
-with that document's realizer. A request names its engine and how to
-open it (`Target { engine, open: Opener, budget }`): the opener gives the
+every engine of every document, all PDFium's or all the pure-Rust
+engine's (`EnginePool::new(engine)`, M18 slice 28): the app makes one for
+the process (`docview::engines()`), and each document's `Views`
+(sheaf-ops) pairs it with that document's realizer. A request names its
+engine and how to open it (`Target { engine, open: Opener, budget }`):
+the opener gives the
 engine's segments and password (a source's bytes; the bytes and a section
 after them; or a file of its own), read as one file across the segments'
 boundary by `EngineDoc::open_segments`, with no copy (the PDF family's
@@ -4651,6 +4653,16 @@ opener, a fallback or a render that panics (a
 malformed file) fails its own request with why, as an engine that
 doesn't open does, and the worker serves every other.
 
+A render is prepared (its engine, or its fallback's, found or opened),
+drawn and finished (its page noted, the budgets settled), and only the
+draw touches nothing of the pool's. PDFium draws one page at a time in
+the whole process, so its pool does all three on the worker, a render
+after another. The pure-Rust engine has no such lock: a batch's draws go
+to threads of their own (`sheaf-render-1` and on), as many at once as the
+machine has cores and at most 4 (`DRAW_THREADS`), in the batch's order;
+the worker prepares and finishes each, and the threads end with the
+batch. An engine closed while a draw uses it lives until the draw ends.
+
 - **Pinned** engines are each pane's, the thumbnail strip's and print
   preview's visible ones (`docview::Pins`, which tells the pool only
   when its set changes and unpins when dropped; the strip unpins while
@@ -4675,8 +4687,9 @@ doesn't open does, and the worker serves every other.
   the screen's does: held to 32 MB, a base engine opened again every
   ~380 pages (19 times in Find Blank Pages over the synthetic 7k, 6
   once they grew).
-- **Weights** are an estimate, since PDFium reports none: 4 MiB an engine
-  (`OPEN_BYTES`, slice 2's scoped engines measured 0.8–3.6 MB open), 75 KiB
+- **Weights** are an estimate, since PDFium reports none, and the same
+  under either engine: 4 MiB an engine (`OPEN_BYTES`, slice 2's scoped
+  engines measured 0.8–3.6 MB open), 75 KiB
   a page loaded (`PAGE_BYTES`, the scanned's 74 KB a page) and the bytes of
   the segments only that engine holds (a section, a file of its own). The
   heavy's base engine holds about 35 MB once its form has loaded, against

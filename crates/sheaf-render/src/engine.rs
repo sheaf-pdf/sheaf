@@ -174,6 +174,13 @@ impl EngineDoc {
         Ok(EngineDoc { engine, doc })
     }
 
+    /// `doc` as one open in `engine`: a test's own, which says what a draw
+    /// does.
+    #[cfg(test)]
+    pub(crate) fn of(engine: RenderEngine, doc: Box<dyn RenderedDoc>) -> EngineDoc {
+        EngineDoc { engine, doc }
+    }
+
     fn pages(&self) -> Pages<'_> {
         Pages {
             engine: self.engine,

@@ -14,9 +14,10 @@
 //! failure, not that none is left; a lock across every use stays, and
 //! the note on `sheaf_render::pdfium::backend` says why.
 //!
-//! The pure-Rust engine holds no lock (M18 slice 28), so one document of its
-//! draws on several threads at once, as the pool will ask it to: each page
-//! must come out as one thread drawing them in turn has it.
+//! The pure-Rust engine holds no lock (M18 slice 28), so its documents open
+//! and draw with no turns taken, and one document of its draws on several
+//! threads at once, as the pool asks it to: each page must come out as one
+//! thread drawing them in turn has it.
 //!
 //! The documents are forms built in code, and some of the forms in Greg's
 //! corpus when it's there (see `sheaf_doc::forms::corpus`).
@@ -42,6 +43,12 @@ const ROUNDS: usize = 4;
 /// Corpus forms used at most, so the test takes a second or two: the
 /// threads take turns in PDFium.
 const FROM_CORPUS: usize = 16;
+
+/// What a page is drawn at where it isn't PDFium's to size.
+const LETTER: PageSize = PageSize {
+    width: 612.0,
+    height: 792.0,
+};
 
 type Docs = Vec<(String, Arc<[u8]>)>;
 
@@ -72,7 +79,7 @@ fn fixtures() -> Docs {
 /// Up to [`FROM_CORPUS`] of the corpus's forms, from across it, but none
 /// of the SafeDocs sample; and only those that open and draw from one
 /// thread, since the corpus keeps damaged files too.
-fn corpus() -> Docs {
+fn corpus(engine: RenderEngine) -> Docs {
     let Some(corpus) = Corpus::find() else {
         return Vec::new();
     };
@@ -91,14 +98,26 @@ fn corpus() -> Docs {
                 Arc::from(std::fs::read(corpus.path(e)).ok()?),
             ))
         })
-        .filter(|(_, bytes)| use_document(bytes, true).is_ok())
+        .filter(|(_, bytes)| use_document(engine, bytes, true).is_ok())
         .collect()
 }
 
 /// What the app does with a document: open it, size its pages and read
 /// the first page's text; and if `draw`, draw that page, as the page view
-/// does and as a viewer of appearances only does.
-fn use_document(bytes: &Arc<[u8]>, draw: bool) -> anyhow::Result<()> {
+/// does and as a viewer of appearances only does. The pure-Rust engine is
+/// asked for the drawing alone: sheaf reads the rest for itself.
+fn use_document(engine: RenderEngine, bytes: &Arc<[u8]>, draw: bool) -> anyhow::Result<()> {
+    if engine == RenderEngine::Rust {
+        let doc = EngineDoc::open_segments(engine, vec![bytes.clone()], None)?;
+        if draw {
+            let page = Job::Page {
+                width: 40,
+                rotation: Rotation::R0,
+            };
+            doc.draw(PageIndex(0), LETTER, page, PixelFormat::Bgra, Draw::ALL)?;
+        }
+        return Ok(());
+    }
     let engine = PdfiumEngine::open_bytes(bytes.clone(), None)?;
     for i in 0..engine.page_count() {
         engine.page_size(PageIndex(i))?;
@@ -113,9 +132,18 @@ fn use_document(bytes: &Arc<[u8]>, draw: bool) -> anyhow::Result<()> {
 
 #[test]
 fn documents_open_from_several_threads() {
+    open_from_several_threads(RenderEngine::Pdfium);
+}
+
+#[test]
+fn rust_documents_open_from_several_threads() {
+    open_from_several_threads(RenderEngine::Rust);
+}
+
+fn open_from_several_threads(engine: RenderEngine) {
     let mut docs = fixtures();
     let built = docs.len();
-    let found = corpus();
+    let found = corpus(engine);
     eprintln!("{built} forms built here, {} from the corpus", found.len());
     docs.extend(found);
     // Which documents each thread uses, in turn: the built ones ROUNDS
@@ -134,7 +162,7 @@ fn documents_open_from_several_threads() {
                 // eighth of them.
                 for &i in uses.iter().cycle().skip(t).take(uses.len()) {
                     let (name, bytes) = &docs[i];
-                    if let Err(e) = use_document(bytes, i % THREADS == t) {
+                    if let Err(e) = use_document(engine, bytes, i % THREADS == t) {
                         failed.lock().unwrap().push(format!("{name}: {e:#}"));
                     }
                 }
@@ -150,9 +178,9 @@ fn documents_open_from_several_threads() {
         &failed[..failed.len().min(5)]
     );
 
-    // And PDFium still opens them from one thread.
+    // And the engine still opens them from one thread.
     for (name, bytes) in &docs {
-        use_document(bytes, false).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        use_document(engine, bytes, false).unwrap_or_else(|e| panic!("{name}: {e:#}"));
     }
 }
 
@@ -175,10 +203,6 @@ fn one_rust_document_draws_alike_from_several_threads_at_once() {
     }
     let bytes: Arc<[u8]> = form.bytes().into();
     let open = || EngineDoc::open_segments(RenderEngine::Rust, vec![bytes.clone()], None).unwrap();
-    let size = PageSize {
-        width: 612.0,
-        height: 792.0,
-    };
     let draw = |doc: &EngineDoc, page: u32| {
         let whole = Job::Page {
             width: 300,
@@ -195,7 +219,7 @@ fn one_rust_document_draws_alike_from_several_threads_at_once() {
         };
         [whole, tile].map(|job| {
             let format = PixelFormat::Bgra;
-            (doc.draw(PageIndex(page), size, job, format, Draw::ALL))
+            (doc.draw(PageIndex(page), LETTER, job, format, Draw::ALL))
                 .unwrap()
                 .data
         })

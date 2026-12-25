@@ -253,7 +253,7 @@ use sheaf_ops::text::{Found, Text};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
 use sheaf_render::pool::{SCREEN_BYTES, SCREEN_ENGINES};
-use sheaf_render::{Budget, EnginePool, Job, PageIndex};
+use sheaf_render::{Budget, EnginePool, Job, PageIndex, RenderEngine};
 
 /// Every fixture's pages.
 const PAGES: u32 = 7000;
@@ -1086,7 +1086,7 @@ fn gates(kind: Kind) {
 
     // Realize + open + render (slice 13's gate), through a pool whose
     // engines the next rows use.
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let realized = realize_open_render(&mut doc, middle, &pool);
     let realize_gate = kind.realize_gate();
     let ratio = realized.as_secs_f64() / warm.as_secs_f64();
@@ -1456,7 +1456,7 @@ fn gates(kind: Kind) {
     paged.texts[1] = "Draft".into();
     paged.texts[4] = "Page <<1>> of <<N>>".into();
     set_header_footer(&mut doc, &paged);
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let views = Views::new(pool.clone());
     for groups in [[12, 13], [26, 27]] {
         let shown = groups.map(|g| ids[g * GROUP as usize]);
@@ -1860,7 +1860,7 @@ fn gates(kind: Kind) {
 /// matches found, and the engines the views' pool opened while it walked:
 /// none, as text asks no engine (M18 slice 27).
 fn find_every_page(doc: &Document, pinned: usize) -> (Duration, usize, usize) {
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let views = Views::new(pool.clone());
     let keys = (0..pinned)
         .map(|g| drawn(&views, doc, doc.page(g * GROUP as usize).unwrap(), 1024))
@@ -1953,7 +1953,7 @@ fn realize_open_render(doc: &mut Document, middle: u32, pool: &EnginePool<Engine
 /// it laid out anew: set, moved or renumbered), its engine opened and the
 /// page rendered cold (proposal 8's draw, and the everyday triggers').
 fn first_drawn(doc: &Document) -> Duration {
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let ids: Vec<PageId> = doc.state().order().iter().copied().collect();
     drawn(&Views::new(pool.clone()), doc, ids[0], 1024);
     let mut run = 0;
@@ -2520,12 +2520,12 @@ fn trim_part(kind: Kind) {
         let found = trim_white(&views, &snap, lower.clone(), &ids, pad, urgency, progress);
         found.unwrap()
     };
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let groups = GroupsOpened::new(pool.clone());
     let first = walk(&pool, &groups);
     groups.look();
     drop(pool);
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
     let (measured, found) = timed(|| walk(&pool, &NoProgress));
     assert_eq!(found, first, "the second walk finds what the first did");
     let opened = pool.opened();
@@ -2886,7 +2886,7 @@ fn text_walks_on_the_synthetic_and_heavy_7k() {
             find_as_opened(&doc)
         };
         let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
-        let pool = EnginePool::new().unwrap();
+        let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
         let views = Views::new(pool.clone());
         let snap = doc.snapshot();
         let params = BlankParams::default();

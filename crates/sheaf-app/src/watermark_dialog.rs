@@ -854,7 +854,7 @@ mod tests {
     use sheaf_doc::tx::fixture::{set_watermark, watermark};
     use sheaf_image::raster::Raster;
     use sheaf_ops::views::Views;
-    use sheaf_render::EnginePool;
+    use sheaf_render::{EnginePool, RenderEngine};
 
     /// `bytes` opened as the file `name` in `dir`.
     fn opened(dir: &Path, name: &str, bytes: &[u8]) -> Document {
@@ -897,7 +897,7 @@ mod tests {
         let blank = sheaf_doc::memory::blank_pages(612.0, 792.0, 2).unwrap();
         let doc = opened(dir.path(), "blank.pdf", &blank);
         let (now, page) = (doc.snapshot(), doc.page(1).unwrap());
-        let pool = EnginePool::new().unwrap();
+        let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
         let previewer = Previewer {
             store: doc.store().clone(),
             views: Views::new(pool.clone()),

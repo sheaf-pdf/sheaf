@@ -37,7 +37,7 @@ use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{OcrPage, PageSource};
 use sheaf_render::{
-    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target,
+    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, RenderEngine, Rendered, Req, Target,
 };
 
 use crate::text::Text;
@@ -58,10 +58,10 @@ impl Views {
         }
     }
 
-    /// A document's views, drawn by a pool of their own: the command
-    /// line's, which has no process's pool to share, or a test's.
-    pub fn start() -> Result<Views> {
-        Ok(Views::new(EnginePool::new()?))
+    /// A document's views, drawn by a pool of their own, of `engine`: the
+    /// command line's, which has no process's pool to share, or a test's.
+    pub fn start(engine: RenderEngine) -> Result<Views> {
+        Ok(Views::new(EnginePool::new(engine)?))
     }
 
     pub fn pool(&self) -> &EnginePool<EngineKey> {

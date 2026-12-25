@@ -1,6 +1,7 @@
-//! One worker thread for every engine (M10.5 §10.3).
+//! One worker thread that owns every open document (M10.5 §10.3).
 //!
-//! An [`EnginePool`] owns the engines its requests ask for, each under a
+//! An [`EnginePool`] owns the engines its requests ask for, each a file open
+//! in the [`RenderEngine`] the pool was started with, under a
 //! key its caller chooses (sheaf-ops' `Views` uses the realizer's
 //! `EngineKey`). A request names its engine, how to open it ([`Opener`])
 //! and whose budget it opens in ([`Budget`]); the worker opens an engine
@@ -36,14 +37,29 @@
 //!   source lives: its requests fail with why it didn't. An open does what
 //!   it did before (a key names what its engine opens), and a damaged
 //!   file's repair takes tens of milliseconds a try. An opener that asks
-//!   is told when PDFium refuses its engine's bytes ([`is_refused`],
+//!   is told when its engine's bytes are refused ([`is_refused`],
 //!   [`Opener::on_refused`]), and a render that says where else its page
 //!   is ([`Req::fallback`]) draws it from there instead.
 //!
 //! PDFium tells nothing of an engine's memory, so engines are weighed by
 //! an estimate: [`OPEN_BYTES`], the bytes of the segments the engine alone
 //! holds (a section, or a file of its own; not a source's bytes, which its
-//! document holds), and [`PAGE_BYTES`] for each page it has loaded.
+//! document holds), and [`PAGE_BYTES`] for each page it has loaded. The
+//! figures are PDFium's, and the pure-Rust engine is weighed by them too.
+//!
+//! **Threads:** the worker keeps everything the pool holds. A render is
+//! three parts: it is prepared (its engine found or opened) and finished
+//! (what it loaded noted, the budgets settled) on the worker, and drawn in
+//! between, touching nothing of the pool's.
+//!
+//! - **PDFium** draws one page at a time in the whole process, so the three
+//!   run one after another on the worker, and the pool is that one thread.
+//! - **The pure-Rust engine** draws on as many threads as ask it to (M18
+//!   slice 28), so a batch's renders are drawn on threads of their own, at
+//!   most [`DRAW_THREADS`] at once, handed out in the batch's order. Every
+//!   draw is on one, a batch's only one too. They end with their batch, so
+//!   an idle pool is one thread here as well. An engine closed while a draw
+//!   uses it lives until that draw ends.
 //!
 //! Requests keep the old worker's ways: lower priorities run first in a
 //! batch (0 previews, 1 visible tiles, 2–3 prefetch, `u8::MAX` background);
@@ -58,18 +74,19 @@
 //!
 //! **Panics:** an opener, a fallback or a render that panics (a malformed
 //! file) fails its own request with why, as an engine that doesn't open
-//! does, and the worker goes on serving every other.
+//! does, and the worker goes on serving every other. A draw that panicked
+//! isn't finished: its page isn't noted and no budget settled for it.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use futures::channel::oneshot;
 use sheaf_edit::PageSize;
-use sheaf_image::raster::PixelFormat;
+use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_util::guarded;
 
 use crate::{Draw, EngineDoc, Job, PageIndex, RenderEngine, RenderRequest, Rendered, is_refused};
@@ -107,6 +124,10 @@ pub const OPEN_BYTES: usize = 4 << 20;
 /// of 128 then weighs 13.4 MB, inside [`ENGINE_BYTES`].
 pub const PAGE_BYTES: usize = 75 << 10;
 
+/// The most draws a pool of the pure-Rust engine has in flight at once, on
+/// a machine with as many cores.
+pub const DRAW_THREADS: usize = 4;
+
 /// What an engine opens: its segments, and the password they're read
 /// with.
 pub type Opened = (Vec<Arc<[u8]>>, Option<String>);
@@ -118,8 +139,8 @@ type Refused = dyn Fn() + Send + Sync;
 /// How the pool opens an engine it hasn't got open, and tells when to
 /// close it. `open` runs on the worker, and again whenever the engine has
 /// been closed since; `alive` says whether what the engine shows is still
-/// a document's; `refused`, when there's one, is told that PDFium refused
-/// the engine's bytes ([`Opener::on_refused`]).
+/// a document's; `refused`, when there's one, is told that the engine's
+/// bytes were refused ([`Opener::on_refused`]).
 #[derive(Clone)]
 pub struct Opener {
     open: Arc<Open>,
@@ -142,8 +163,8 @@ impl Opener {
         }
     }
 
-    /// This opener, `refused` run on the worker when PDFium refuses its
-    /// engine's bytes ([`is_refused`]): at the failed open, and at each
+    /// This opener, `refused` run on the worker when its engine's bytes are
+    /// refused ([`is_refused`]): at the failed open, and at each
     /// request after that's told of it, so a document whose source another
     /// one's request found refused learns it too.
     pub fn on_refused(self, refused: impl Fn() + Send + Sync + 'static) -> Opener {
@@ -154,8 +175,8 @@ impl Opener {
     }
 
     /// The error a request of this opener's engine fails with, it having
-    /// failed to open for `why`; telling the opener first when PDFium
-    /// refused it.
+    /// failed to open for `why`; telling the opener first when it was
+    /// refused.
     fn unopened(&self, why: Arc<anyhow::Error>) -> anyhow::Error {
         if let Some(refused) = &self.refused
             && is_refused(&why)
@@ -196,8 +217,8 @@ pub struct Target<K> {
     pub budget: Budget,
 }
 
-/// Where else a render's page is, should PDFium refuse its
-/// engine's bytes: an engine and the page's index there. Run on the
+/// Where else a render's page is, should its engine's bytes
+/// be refused: an engine and the page's index there. Run on the
 /// worker, once.
 pub type Fallback<K> = Box<dyn FnOnce() -> Result<(Target<K>, PageIndex)> + Send>;
 
@@ -217,7 +238,7 @@ pub struct Req<K> {
     /// prefetch, `u8::MAX` background.
     pub priority: u8,
     /// Where the page renders from, by the same job and drawing, when
-    /// PDFium refuses `target`'s bytes (sheaf-ops' `Views` gives a page
+    /// `target`'s bytes are refused (sheaf-ops' `Views` gives a page
     /// viewed over its source's bytes its group's, a file of its own).
     pub fallback: Option<Fallback<K>>,
 }
@@ -305,7 +326,7 @@ type Reply = oneshot::Sender<Result<Rendered>>;
 
 /// Where a render whose engine didn't open, for `e`, draws its page
 /// instead: its fallback's engine and page, the fallback run once, when
-/// PDFium refused the engine's bytes; otherwise it fails, for `e`.
+/// the engine's bytes were refused; otherwise it fails, for `e`.
 fn fall_back<K>(e: anyhow::Error, fallback: Option<Fallback<K>>) -> Result<(Target<K>, PageIndex)> {
     let fallback = fallback.filter(|_| is_refused(&e)).ok_or(e)?;
     guarded("a fallback", fallback)
@@ -319,20 +340,23 @@ enum Msg<K> {
 }
 
 /// What the worker holds: each engine, its budget and its weight; how
-/// many times it has opened one; and its thread, as Linux numbers it.
+/// many times it has opened one; its thread, as Linux numbers it; how many
+/// draws it has in flight at once at most; and the most it has had.
 struct Look<K> {
     engines: Vec<(K, Budget, usize)>,
     opened: usize,
     task: Option<u32>,
+    width: usize,
+    most_drawing: usize,
 }
 
 impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
-    /// Starts the worker.
-    pub fn new() -> Result<Self> {
+    /// Starts the worker of a pool whose engines are all `engine`'s.
+    pub fn new(engine: RenderEngine) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("sheaf-render".into())
-            .spawn(move || Worker::new().run(rx))
+            .spawn(move || Worker::new(engine).run(rx))
             .context("spawning the render thread")?;
         Ok(EnginePool { tx })
     }
@@ -361,7 +385,7 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
     /// Opens `target`'s engine, if it isn't open, drawing nothing: that it
     /// is, or why it didn't open. With no fallback: a document asks it of
     /// its file's base engine as it opens, ahead of its first page, and is
-    /// told so when PDFium refuses the file.
+    /// told so when the engine refuses the file.
     pub fn open(&self, target: Target<K>) -> oneshot::Receiver<Result<()>> {
         let (tx, rx) = oneshot::channel();
         self.send(Msg::Open(target, tx));
@@ -393,6 +417,18 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
         self.look().task
     }
 
+    /// How many draws it has in flight at once at most: one under PDFium,
+    /// and up to [`DRAW_THREADS`] under the pure-Rust engine, one a core.
+    pub fn width(&self) -> usize {
+        self.look().width
+    }
+
+    /// The most draws it has had in flight at once, as the worker handed
+    /// them out.
+    pub fn most_drawing(&self) -> usize {
+        self.look().most_drawing
+    }
+
     fn look(&self) -> Look<K> {
         let (tx, rx) = mpsc::channel();
         self.send(Msg::Look(tx));
@@ -400,6 +436,8 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
             engines: Vec::new(),
             opened: 0,
             task: None,
+            width: 0,
+            most_drawing: 0,
         })
     }
 
@@ -412,7 +450,9 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
 
 /// An open engine.
 struct Slot {
-    engine: EngineDoc,
+    /// Shared with the draws using it, so one closed under a draw lives
+    /// until that draw ends.
+    doc: Arc<EngineDoc>,
     alive: Arc<Alive>,
     base: bool,
     budget: Budget,
@@ -431,7 +471,53 @@ impl Slot {
     }
 }
 
+/// A render prepared: the document to draw from and what of it, and what
+/// finishing it needs. It draws on any thread.
+struct Drawing<K> {
+    engine: K,
+    budget: Budget,
+    doc: Arc<EngineDoc>,
+    page: PageIndex,
+    size: PageSize,
+    job: Job,
+    draw: Draw,
+    format: PixelFormat,
+}
+
+/// A render drawn, or its draw's failure, to finish on the worker. It holds
+/// the document no longer.
+struct Drawn<K> {
+    engine: K,
+    budget: Budget,
+    request: RenderRequest,
+    raster: Result<Raster>,
+    render_time: Duration,
+}
+
+impl<K> Drawing<K> {
+    fn draw(self) -> Drawn<K> {
+        let t = Instant::now();
+        let raster = (self.doc).draw(self.page, self.size, self.job, self.format, self.draw);
+        Drawn {
+            engine: self.engine,
+            budget: self.budget,
+            request: RenderRequest {
+                page: self.page,
+                job: self.job,
+            },
+            raster,
+            render_time: t.elapsed(),
+        }
+    }
+}
+
 struct Worker<K> {
+    /// What every engine is opened in.
+    engine: RenderEngine,
+    /// The most draws in flight at once: 1 where they run on the worker.
+    width: usize,
+    /// The most there have been.
+    most_drawing: usize,
     engines: HashMap<K, Slot>,
     /// The engines that didn't open, why, and whether their source lives.
     failed: HashMap<K, (Arc<anyhow::Error>, Arc<Alive>)>,
@@ -444,9 +530,18 @@ struct Worker<K> {
     task: Option<u32>,
 }
 
-impl<K: Clone + Eq + Hash> Worker<K> {
-    fn new() -> Worker<K> {
+impl<K: Clone + Eq + Hash + Send + 'static> Worker<K> {
+    fn new(engine: RenderEngine) -> Worker<K> {
+        let width = match engine {
+            RenderEngine::Pdfium => 1,
+            RenderEngine::Rust => {
+                std::thread::available_parallelism().map_or(1, |n| n.get().min(DRAW_THREADS))
+            }
+        };
         Worker {
+            engine,
+            width,
+            most_drawing: 0,
             engines: HashMap::new(),
             failed: HashMap::new(),
             pins: HashMap::new(),
@@ -486,7 +581,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                         }
                     }
                     Msg::Open(target, reply) => {
-                        let opened = self.engine(&target).map(|_| ());
+                        let opened = self.slot(&target).map(|_| ());
                         if opened.is_ok() {
                             self.settle(target.budget);
                         }
@@ -497,14 +592,20 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                 }
             }
             renders.sort_by_key(|(r, _)| r.priority);
-            for (req, mut replies) in renders {
-                // The viewer drops receivers for pages that scrolled out of
-                // view; don't waste the worker on them.
+            // The viewer drops receivers for pages that scrolled out of
+            // view; don't waste a draw on them. Asked as each render's turn
+            // comes.
+            let mut waiting = renders.into_iter().filter_map(|(req, mut replies)| {
                 replies.retain(|reply| !reply.is_canceled());
-                if replies.is_empty() {
-                    continue;
+                (!replies.is_empty()).then_some((req, replies))
+            });
+            match self.engine {
+                RenderEngine::Pdfium => {
+                    for (req, replies) in waiting {
+                        answer(replies, guarded("a render", || self.render(req)));
+                    }
                 }
-                answer(replies, guarded("a render", || self.render(req)));
+                RenderEngine::Rust => self.render_on_threads(&mut waiting),
             }
             for reply in looks {
                 let _ = reply.send(self.look());
@@ -514,7 +615,7 @@ impl<K: Clone + Eq + Hash> Worker<K> {
 
     /// `target`'s engine, opened if it isn't, and noted as used by its
     /// budget; or why it didn't open, the first time it was asked for.
-    fn engine(&mut self, target: &Target<K>) -> Result<&mut Slot> {
+    fn slot(&mut self, target: &Target<K>) -> Result<&mut Slot> {
         self.tick += 1;
         if let Some((why, _)) = self.failed.get(&target.engine) {
             return Err(target.open.unopened(why.clone()));
@@ -555,11 +656,11 @@ impl<K: Clone + Eq + Hash> Worker<K> {
             .filter(|s| Arc::strong_count(s) == 1)
             .map(|s| s.len())
             .sum();
-        let engine = guarded("opening the engine", || {
-            EngineDoc::open_segments(RenderEngine::Pdfium, segments, password.as_deref())
+        let doc = guarded("opening the engine", || {
+            EngineDoc::open_segments(self.engine, segments, password.as_deref())
         })?;
         Ok(Slot {
-            engine,
+            doc: Arc::new(doc),
             alive: target.open.alive.clone(),
             base: target.open.base,
             budget: target.budget,
@@ -569,28 +670,108 @@ impl<K: Clone + Eq + Hash> Worker<K> {
         })
     }
 
-    fn render(&mut self, mut req: Req<K>) -> Result<Rendered> {
-        let slot = match self.engine(&req.target) {
+    /// Renders `req` here, on the worker, its three parts in turn.
+    fn render(&mut self, req: Req<K>) -> Result<Rendered> {
+        let drawing = self.prepare(req)?;
+        self.most_drawing = self.most_drawing.max(1);
+        self.finish(drawing.draw())
+    }
+
+    /// Renders what's `waiting`, in its order, each drawn on a thread of its
+    /// own, at most `width` of them at once, and answers each as its draw
+    /// ends. The worker prepares the next while a thread is free, before it
+    /// finishes one that has ended. Every thread has ended when this returns.
+    fn render_on_threads(&mut self, waiting: &mut dyn Iterator<Item = (Req<K>, Vec<Reply>)>) {
+        std::thread::scope(|scope| {
+            let (done, ended) = mpsc::channel();
+            // The threads' numbers not in use, the lowest last.
+            let mut free: Vec<usize> = (1..=self.width).rev().collect();
+            let mut drawing = HashMap::new();
+            loop {
+                while !free.is_empty()
+                    && let Some((req, replies)) = waiting.next()
+                {
+                    let prepared = match guarded("a render", || self.prepare(req)) {
+                        Ok(prepared) => prepared,
+                        Err(e) => {
+                            answer(replies, Err(e));
+                            continue;
+                        }
+                    };
+                    let n = free.pop().expect("a thread is free");
+                    let done = done.clone();
+                    let started = std::thread::Builder::new()
+                        .name(format!("sheaf-render-{n}"))
+                        .spawn_scoped(scope, move || {
+                            let drawn = guarded("a render", || Ok(prepared.draw()));
+                            let _ = done.send((n, drawn));
+                        });
+                    match started {
+                        Ok(thread) => {
+                            drawing.insert(n, (thread, replies));
+                            self.most_drawing = self.most_drawing.max(drawing.len());
+                        }
+                        Err(e) => {
+                            free.push(n);
+                            let e = anyhow::Error::new(e).context("starting a draw's thread");
+                            answer(replies, Err(e));
+                        }
+                    }
+                }
+                if drawing.is_empty() {
+                    break;
+                }
+                // The worker holds a sender too, so there's one to wait on.
+                let Ok((n, drawn)) = ended.recv() else { break };
+                let Some((thread, replies)) = drawing.remove(&n) else {
+                    continue;
+                };
+                // Its panic, if any, is in `drawn`.
+                let _ = thread.join();
+                free.push(n);
+                answer(
+                    replies,
+                    drawn.and_then(|drawn| guarded("a render", || self.finish(drawn))),
+                );
+            }
+        });
+    }
+
+    /// `req`'s engine, opened if it isn't, or its fallback's, and what to
+    /// draw of it.
+    fn prepare(&mut self, mut req: Req<K>) -> Result<Drawing<K>> {
+        let slot = match self.slot(&req.target) {
             Ok(slot) => slot,
             Err(e) => {
                 (req.target, req.page) = fall_back(e, req.fallback.take())?;
-                self.engine(&req.target)?
+                self.slot(&req.target)?
             }
         };
-        let t = Instant::now();
-        let raster = slot
-            .engine
-            .draw(req.page, req.size, req.job, req.format, req.draw);
-        let render_time = t.elapsed();
-        slot.pages.insert(req.page.0);
-        self.settle(req.target.budget);
+        Ok(Drawing {
+            doc: slot.doc.clone(),
+            engine: req.target.engine,
+            budget: req.target.budget,
+            page: req.page,
+            size: req.size,
+            job: req.job,
+            draw: req.draw,
+            format: req.format,
+        })
+    }
+
+    /// Notes the page a draw loaded, if its engine is still open, and
+    /// settles its budget; then what was drawn. Another draw's finish may
+    /// have closed the engine meanwhile. (Opened again under its key since,
+    /// it's noted a page it hasn't loaded: the weights are estimates.)
+    fn finish(&mut self, drawn: Drawn<K>) -> Result<Rendered> {
+        if let Some(slot) = self.engines.get_mut(&drawn.engine) {
+            slot.pages.insert(drawn.request.page.0);
+            self.settle(drawn.budget);
+        }
         Ok(Rendered {
-            request: RenderRequest {
-                page: req.page,
-                job: req.job,
-            },
-            raster: raster?,
-            render_time,
+            request: drawn.request,
+            raster: drawn.raster?,
+            render_time: drawn.render_time,
         })
     }
 
@@ -686,6 +867,8 @@ impl<K: Clone + Eq + Hash> Worker<K> {
                 .collect(),
             opened: self.opened,
             task: self.task,
+            width: self.width,
+            most_drawing: self.most_drawing,
         }
     }
 }
@@ -700,4 +883,222 @@ fn task() -> Option<u32> {
 #[cfg(not(target_os = "linux"))]
 fn task() -> Option<u32> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Condvar, Mutex};
+
+    use futures::executor::block_on;
+    use sheaf_doc::forms::fixture::{Form, row};
+    use sheaf_doc::pdf::render::raster::{PageGeom, Pixmap, RenderOpts, RenderSummary, Viewport};
+    use sheaf_doc::pdf::render::{BackendError, RenderedDoc};
+    use sheaf_edit::Rotation;
+
+    use super::*;
+
+    /// An engine's document that runs its closure for each page it's asked
+    /// to draw, and gives a clear picture.
+    struct Told<F>(F);
+
+    impl<F: Fn(usize) + Send + Sync> RenderedDoc for Told<F> {
+        fn page_count(&self) -> usize {
+            usize::MAX
+        }
+
+        fn page_geom(&self, _: usize) -> Result<PageGeom, BackendError> {
+            Ok(PageGeom::default())
+        }
+
+        fn render_page(
+            &self,
+            page: usize,
+            opts: &RenderOpts,
+        ) -> Result<(Pixmap, RenderSummary), BackendError> {
+            (self.0)(page);
+            let Viewport::Tile { w, h, .. } = opts.viewport else {
+                panic!("sheaf asks for tiles");
+            };
+            let pixmap = Pixmap::new(w, h, opts.format).map_err(BackendError::from)?;
+            Ok((pixmap, RenderSummary::unreported()))
+        }
+    }
+
+    impl Worker<u32> {
+        /// Has engine `key` open on [`Told`].
+        fn told(&mut self, key: u32, draws: impl Fn(usize) + Send + Sync + 'static) {
+            let slot = Slot {
+                doc: Arc::new(EngineDoc::of(self.engine, Box::new(Told(draws)))),
+                alive: Arc::new(|| true),
+                base: false,
+                budget: Budget::Screen,
+                used: 0,
+                pages: HashSet::new(),
+                held: 0,
+            };
+            self.engines.insert(key, slot);
+        }
+    }
+
+    /// A render of engine `engine`'s page `page`, opened by `open`.
+    fn render(engine: u32, page: u32, open: Opener) -> Req<u32> {
+        Req {
+            target: Target {
+                engine,
+                open,
+                budget: Budget::Screen,
+            },
+            page: PageIndex(page),
+            size: PageSize {
+                width: 612.0,
+                height: 792.0,
+            },
+            job: Job::Page {
+                width: 60,
+                rotation: Rotation::R0,
+            },
+            draw: Draw::ALL,
+            format: PixelFormat::Rgba,
+            priority: 0,
+            fallback: None,
+        }
+    }
+
+    /// An opener for engines [`Worker::told`] has open.
+    fn open_already() -> Opener {
+        Opener::overlay(|| anyhow::bail!("it was open"), || true)
+    }
+
+    /// `worker` run over `asked`, one batch of renders, on this thread:
+    /// each one's answer, and what the worker held after.
+    fn batch(
+        worker: Worker<u32>,
+        asked: impl IntoIterator<Item = Req<u32>>,
+    ) -> (Vec<Result<Rendered>>, Look<u32>) {
+        let (tx, rx) = mpsc::channel();
+        let answers: Vec<_> = (asked.into_iter())
+            .map(|req| {
+                let (reply, answer) = oneshot::channel();
+                tx.send(Msg::Render(req, reply)).unwrap();
+                answer
+            })
+            .collect();
+        let (reply, look) = mpsc::channel();
+        tx.send(Msg::Look(reply)).unwrap();
+        drop(tx);
+        worker.run(rx);
+        let answers = (answers.into_iter())
+            .map(|answer| block_on(answer).expect("every render is answered"))
+            .collect();
+        (answers, look.recv().unwrap())
+    }
+
+    /// An engine closed between a render's prepare and its finish (its
+    /// source gone, or another draw's finish past a budget) is drawn from
+    /// all the same, and answers as it would have; it lets go of its bytes
+    /// when the draw ends, and finishing leaves the pool as it is.
+    #[test]
+    fn an_engine_closed_mid_draw_still_answers() {
+        for engine in RenderEngine::ALL {
+            let mut form = Form::new(1);
+            let field = form.text("name", 0, row(1));
+            form.fill(field, "Ann");
+            let bytes: Arc<[u8]> = form.bytes().into();
+            let gone = Arc::new(AtomicBool::new(false));
+            let opener = || {
+                let (bytes, gone) = (Arc::downgrade(&bytes), gone.clone());
+                Opener::overlay(
+                    move || Ok((vec![bytes.upgrade().expect("the test's")], None)),
+                    move || !gone.load(Ordering::SeqCst),
+                )
+            };
+            let mut worker = Worker::new(engine);
+            let want = worker.render(render(0, 0, opener())).unwrap().raster;
+            assert_eq!(worker.engines[&0].pages.len(), 1);
+
+            let drawing = worker.prepare(render(0, 0, opener())).unwrap();
+            gone.store(true, Ordering::SeqCst);
+            worker.sweep();
+            assert!(worker.engines.is_empty(), "{engine}: it closed");
+            assert!(Arc::strong_count(&bytes) > 1, "{engine}: the draw has it");
+            let drawn = drawing.draw();
+            assert_eq!(Arc::strong_count(&bytes), 1, "{engine}: the draw let go");
+            let rendered = worker.finish(drawn).unwrap();
+            assert!(rendered.raster.data == want.data, "{engine}: drawn alike");
+            assert_eq!(rendered.request.page, PageIndex(0));
+            assert!(worker.engines.is_empty(), "{engine}");
+        }
+    }
+
+    /// A draw that panics answers its own request with why, and the rest of
+    /// its batch is drawn, by its engine too; its page isn't noted.
+    #[test]
+    fn a_draw_that_panics_fails_alone_and_its_batch_goes_on() {
+        for engine in RenderEngine::ALL {
+            let mut worker = Worker::new(engine);
+            worker.told(0, |page| assert_ne!(page, 1, "a malformed page"));
+            let asked = (0..12).map(|page| render(0, page, open_already()));
+            let (answers, look) = batch(worker, asked);
+            for (page, answer) in answers.into_iter().enumerate() {
+                match answer {
+                    Ok(rendered) => {
+                        assert_ne!(page, 1, "{engine}");
+                        assert_eq!(rendered.request.page, PageIndex(page as u32));
+                    }
+                    Err(e) => {
+                        assert_eq!(page, 1, "{engine}: {e:#}");
+                        assert!(format!("{e:#}").contains("a malformed page"), "{e:#}");
+                    }
+                }
+            }
+            let weight = OPEN_BYTES + 11 * PAGE_BYTES;
+            assert_eq!(look.engines, [(0, Budget::Screen, weight)], "{engine}");
+        }
+    }
+
+    /// Under the pure-Rust engine `width` draws of a batch are under way at
+    /// once, each on a thread named for it, and none on the worker's: each
+    /// draw here waits until that many are. Under PDFium a batch is drawn on
+    /// the worker's own thread.
+    #[test]
+    fn a_batch_is_drawn_on_threads_of_its_own_under_the_rust_engine_alone() {
+        let named = || std::thread::current().name().map(str::to_string);
+        for engine in RenderEngine::ALL {
+            let mut worker = Worker::new(engine);
+            let width = worker.width;
+            let seen = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+            let said = seen.clone();
+            worker.told(0, move |_| {
+                let (seen, changed) = &*said;
+                let mut seen = seen.lock().unwrap();
+                seen.push(named());
+                changed.notify_all();
+                let wait = Duration::from_secs(20);
+                let (seen, late) = changed
+                    .wait_timeout_while(seen, wait, |seen| seen.len() < width)
+                    .unwrap();
+                drop(seen);
+                assert!(!late.timed_out(), "the draws take turns");
+            });
+            let asked = (0..width as u32).map(|page| render(0, page, open_already()));
+            let (answers, look) = batch(worker, asked);
+            for answer in answers {
+                answer.unwrap();
+            }
+            assert_eq!((look.width, look.most_drawing), (width, width));
+            let seen = seen.0.lock().unwrap();
+            match engine {
+                RenderEngine::Pdfium => assert_eq!(*seen, [named()]),
+                RenderEngine::Rust => {
+                    let want = (1..=width).map(|n| Some(format!("sheaf-render-{n}")));
+                    assert_eq!(
+                        seen.iter().cloned().collect::<BTreeSet<_>>(),
+                        want.collect()
+                    );
+                }
+            }
+        }
+    }
 }

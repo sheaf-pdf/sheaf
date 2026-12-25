@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::bail;
 use clap::{Args, ValueEnum};
 use sheaf_image::blank::Sensitivity;
+use sheaf_ops::RenderEngine;
 use sheaf_ops::blank::BlankParams;
 use sheaf_ops::export::stem_of;
 use sheaf_ops::session::Session;
@@ -87,7 +88,7 @@ pub fn run(args: BlanksArgs, quiet: bool) -> anyhow::Result<()> {
         },
         keep_intentional: args.keep_intentional,
     };
-    let views = Views::start()?;
+    let views = Views::start(RenderEngine::Pdfium)?;
     let found = crate::progress::run("looking", quiet, |p| {
         sheaf_ops::blank::find(&snap, &views, pages.as_deref(), params, p)
     })?;

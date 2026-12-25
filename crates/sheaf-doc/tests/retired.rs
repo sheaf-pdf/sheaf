@@ -1360,6 +1360,10 @@ const QUALIFIED_ONLY: &[&str] = &[
     // `PdfiumEngine`'s own (M18 slice 28).
     "Pictures",
     "drawn",
+    // The PDF family's `pdf_gfx::PageGeom`, which its trait for a document
+    // open in an engine answers with, so a test's own document names it: not
+    // `annot`'s (M18 slice 28).
+    "PageGeom",
     // What Find and the command palette look for, and the walks over an
     // object, a page tree or bookmarks: not the engine pool's (M18 slice
     // 27).

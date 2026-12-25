@@ -36,10 +36,16 @@ pub mod raster {
     //! ([`Viewport`], turned a further [`Rotation`], pdf-gfx's), the
     //! options of one draw ([`RenderOpts`]: what's drawn, [`Draw`]; in
     //! what byte order, [`PixelFormat`]), the most pixels one draw makes ([`MAX_PIXELS`]), and how a
-    //! draw fails ([`Error`], a cap passed by [`LimitKind`]).
+    //! draw fails ([`Error`], a cap passed by [`LimitKind`]). And what a
+    //! document answers with ([`PageGeom`], pdf-gfx's; [`Pixmap`] and
+    //! [`RenderSummary`]), for a test's own
+    //! [`RenderedDoc`](super::RenderedDoc).
 
-    pub use pdf_gfx::Rotation;
-    pub use pdfs::raster::{Draw, Error, LimitKind, MAX_PIXELS, PixelFormat, RenderOpts, Viewport};
+    pub use pdf_gfx::{PageGeom, Rotation};
+    pub use pdfs::raster::{
+        Draw, Error, LimitKind, MAX_PIXELS, PixelFormat, Pixmap, RenderOpts, RenderSummary,
+        Viewport,
+    };
 }
 
 #[cfg(feature = "rubric")]

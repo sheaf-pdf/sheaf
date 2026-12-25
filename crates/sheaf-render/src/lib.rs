@@ -9,8 +9,10 @@
 //!   kind of form (`pdfium::PdfiumEngine`), is behind the feature `oracle`,
 //!   which no shipped build turns on.
 //! - [`EnginePool`]: one worker thread that owns every engine it's asked
-//!   for, opening each when a request first needs it and closing them by
-//!   its budgets (M10.5 §10.3), so the UI thread never blocks on a render.
+//!   for, all of one [`RenderEngine`], opening each when a request first
+//!   needs it and closing them by its budgets (M10.5 §10.3), so the UI
+//!   thread never blocks on a render. It draws PDFium's pages itself, and
+//!   the pure-Rust engine's on a few threads at once.
 //!   Replies come back on `oneshot` channels the caller can `.await`.
 //!
 //! An engine is the PDF family's (`pdfs`, through `sheaf_doc::pdf::render`):
