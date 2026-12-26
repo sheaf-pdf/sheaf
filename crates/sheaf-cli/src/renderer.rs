@@ -6,7 +6,7 @@ use clap::Args;
 use sheaf_ops::RenderEngine;
 
 #[derive(Args)]
-pub struct Renderer {
+pub struct RendererArg {
     /// What draws the pages: pdfium, or rust (the pure-Rust engine, which
     /// doesn't draw everything PDFium does).
     #[arg(long = "renderer", value_name = "ENGINE", default_value_t)]

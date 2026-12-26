@@ -200,6 +200,11 @@
 //! Rewrite packs, the synthetic's, of a table file, doesn't, and the
 //! Rewrite's part asserts both. Beside its rows, with no gate, the same
 //! Rewrite before it packed ([`UnpackedRewrite`]).
+//!
+//! From M18 slice 28, alone in `drawing_rows_under_the_rust_engine`, the
+//! rows that draw a page, taken with the pure-Rust engine and printed beside
+//! what PDFium's are held to, with no gate: every other row that draws is
+//! PDFium's.
 
 // A test crate of its own, whose scratch files go in the temp directory
 // clippy.toml bans outside tests.
@@ -253,7 +258,7 @@ use sheaf_ops::text::{Found, Text};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
 use sheaf_render::pool::{SCREEN_BYTES, SCREEN_ENGINES};
-use sheaf_render::{Budget, EnginePool, Job, PageIndex, RenderEngine};
+use sheaf_render::{Budget, Draw, EngineDoc, EnginePool, Job, PageIndex, RenderEngine};
 
 /// Every fixture's pages.
 const PAGES: u32 = 7000;
@@ -854,6 +859,9 @@ fn run_parts(test: &str, kind: Kind, parts: &[&str]) {
             Ok("interp") => interp_part(kind),
             Ok("rewrite") => rewrite_part(kind),
             Ok("trim") => trim_part(kind),
+            Ok("rust") => rust_part(kind),
+            Ok("rust-trim") => rust_trim_part(kind),
+            Ok("rust-blanks") => rust_blanks_part(kind),
             _ => gates(kind),
         }
         std::fs::write(done, "").unwrap();
@@ -1102,32 +1110,14 @@ fn gates(kind: Kind) {
         gate,
     ));
 
-    // Engines after visiting 200 groups (slice 13): a header on every page,
-    // so each renders from its group's overlay, then the first page of each
-    // of the 55 groups drawn as the page view draws it, under four header
-    // texts in turn: 220 group engines opened in the screen's budget, by a
-    // realizer of their own. The screen's engines are weighed after each,
-    // and the RSS the visits add is beyond the base engine, open above.
-    let views = Views::new(pool.clone());
-    let groups = PAGES.div_ceil(GROUP) as usize;
-    let mut visits_heaviest = 0;
-    let ((), visits_mem) = with_mem(|| {
-        for text in 0..VISITS {
-            let every = set_header(header(&format!("Draft {text} <<1>>")), None);
-            doc.commit_ops(vec![every], "header").unwrap();
-            for g in 0..groups {
-                let first = doc.page(g * GROUP as usize).unwrap();
-                drawn(&views, &doc, first, 1024);
-                visits_heaviest = visits_heaviest.max(pool.weighed(Budget::Screen));
-            }
-        }
-    });
-    let engines = pool.open_engines();
-    drop((views, pool));
-    for _ in 0..VISITS {
-        doc.undo().unwrap();
-    }
-    let visited = VISITS * groups;
+    // Engines after visiting 200 groups (slice 13), [`visit_groups`]: the
+    // RSS the visits add is beyond the base engine, open above.
+    let Visits {
+        visited,
+        heaviest: visits_heaviest,
+        mem: visits_mem,
+        groups_open,
+    } = visit_groups(&mut doc, pool);
     rows.push(Row {
         what: format!("engines after {visited} groups, weighed at most"),
         now: Some(mb(visits_heaviest as u64)),
@@ -1141,9 +1131,6 @@ fn gates(kind: Kind) {
         f64::NAN,
         format!("≤ {} MB, asserted", SCREEN_BYTES >> 20),
     ));
-    let groups_open = (engines.iter())
-        .filter(|e| matches!(e, EngineKey::Group(..)))
-        .count();
     rows.push(Row {
         what: format!("engines after {visited} groups, groups open"),
         now: Some(groups_open as f64),
@@ -1439,48 +1426,12 @@ fn gates(kind: Kind) {
         crop_gate,
     ));
 
-    // The thumbnail strip (slice 13's gate): every page cropped, a
-    // watermark on every page (slice 16) and a header on all of them, its
-    // blocks laid out on each (slice 17), then every page's preview in
-    // order as the strip draws them, through a pool of its own whose two
-    // panes pin their groups (12 and 13, 26 and 27, as slice 2 measured
-    // it). Each group's overlay is realized when its first page is drawn,
-    // by a realizer that has seen nothing, so its assembly is in the time.
-    // The screen's engines are weighed after each group.
-    let snap = doc.snapshot();
-    cropped(&mut doc, &snap, &ids, half_inch);
-    drop(snap);
-    doc.commit_ops(vec![every_watermark()], "Watermark")
-        .unwrap();
-    let mut paged = header("");
-    paged.texts[1] = "Draft".into();
-    paged.texts[4] = "Page <<1>> of <<N>>".into();
-    set_header_footer(&mut doc, &paged);
-    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
-    let views = Views::new(pool.clone());
-    for groups in [[12, 13], [26, 27]] {
-        let shown = groups.map(|g| ids[g * GROUP as usize]);
-        let keys = (shown.iter())
-            .map(|&id| drawn(&views, &doc, id, 1024))
-            .collect();
-        pool.pin(pool.owner(), keys);
-    }
-    let mut strip_heaviest = 0;
-    let ((fill_all, ()), strip_mem) = with_mem(|| {
-        timed(|| {
-            for (i, &id) in ids.iter().enumerate() {
-                drawn(&views, &doc, id, PREVIEW_W);
-                if (i + 1) % GROUP as usize == 0 || i + 1 == ids.len() {
-                    strip_heaviest = strip_heaviest.max(pool.weighed(Budget::Screen));
-                }
-            }
-        })
-    });
-    drop((views, pool));
-    for _ in 0..3 {
-        doc.undo().unwrap();
-    }
-    let strip_rate = f64::from(PAGES) / fill_all.as_secs_f64();
+    // The thumbnail strip (slice 13's gate), [`strip`].
+    let Strip {
+        rate: strip_rate,
+        heaviest: strip_heaviest,
+        mem: strip_mem,
+    } = strip(&mut doc, RenderEngine::Pdfium);
     let gate = match kind {
         Kind::Scanned => String::new(),
         _ => format!("≥ {STRIP_GATE} pages/s, asserted"),
@@ -1628,7 +1579,7 @@ fn gates(kind: Kind) {
     let mut paged = header("");
     paged.texts[4] = "Page <<1>> of <<N>>".into();
     set_header_footer(&mut live, &paged);
-    let set_drawn = first_drawn(&live);
+    let set_drawn = first_drawn(&live, RenderEngine::Pdfium);
     let how = sheaf_doc::materialize::SaveHow::Planned;
     sheaf_doc::materialize::save_with(&mut live, &work, how, &AskAnswers::default(), &NoProgress)
         .unwrap();
@@ -1644,11 +1595,11 @@ fn gates(kind: Kind) {
         section = n;
         t
     });
-    let moved = first_drawn(&live);
+    let moved = first_drawn(&live, RenderEngine::Pdfium);
     live.undo().unwrap();
     let first = live.state().order()[0];
     live.commit_ops(vec![delete(&[first])], "Delete").unwrap();
-    let deleted = first_drawn(&live);
+    let deleted = first_drawn(&live, RenderEngine::Pdfium);
     drop(live);
     let mut reopened = sheaf_doc::open::file(&work, None).unwrap().doc;
     let half: Vec<PageId> = (reopened.state().order().iter())
@@ -1669,7 +1620,7 @@ fn gates(kind: Kind) {
     reopened
         .commit_ops(vec![delete(&[first])], "Delete")
         .unwrap();
-    let reopened_deleted = first_drawn(&reopened);
+    let reopened_deleted = first_drawn(&reopened, RenderEngine::Pdfium);
     drop(reopened);
     let what = "\"Page n of N\" on all pages";
     let moved_what = format!("{what}, all moved after a save");
@@ -1946,14 +1897,122 @@ fn realize_open_render(doc: &mut Document, middle: u32, pool: &EnginePool<Engine
     realized
 }
 
+/// The groups [`visit_groups`] drew a page of.
+struct Visits {
+    visited: usize,
+    /// The most the screen's engines weighed after any of them.
+    heaviest: usize,
+    /// The memory over them, its end with their last engines open.
+    mem: Option<Mem>,
+    /// The group engines open after them.
+    groups_open: usize,
+}
+
+/// Every group of `doc` visited, [`VISITS`] times (slice 13): a header on
+/// every page, so each renders from its group's overlay, then the first
+/// page of each of the 55 groups drawn as the page view draws it, under
+/// four header texts in turn: 220 group engines opened through `pool` in
+/// the screen's budget, by a realizer of their own, the screen's engines
+/// weighed after each. The headers are undone, and the pool ends.
+fn visit_groups(doc: &mut Document, pool: EnginePool<EngineKey>) -> Visits {
+    let views = Views::new(pool.clone());
+    let groups = PAGES.div_ceil(GROUP) as usize;
+    let mut heaviest = 0;
+    let ((), mem) = with_mem(|| {
+        for text in 0..VISITS {
+            let every = set_header(header(&format!("Draft {text} <<1>>")), None);
+            doc.commit_ops(vec![every], "header").unwrap();
+            for g in 0..groups {
+                let first = doc.page(g * GROUP as usize).unwrap();
+                drawn(&views, doc, first, 1024);
+                heaviest = heaviest.max(pool.weighed(Budget::Screen));
+            }
+        }
+    });
+    let engines = pool.open_engines();
+    drop((views, pool));
+    for _ in 0..VISITS {
+        doc.undo().unwrap();
+    }
+    Visits {
+        visited: VISITS * groups,
+        heaviest,
+        mem,
+        groups_open: (engines.iter())
+            .filter(|e| matches!(e, EngineKey::Group(..)))
+            .count(),
+    }
+}
+
+/// The thumbnail strip filled by [`strip`].
+struct Strip {
+    /// Pages a second.
+    rate: f64,
+    /// The most the screen's engines weighed after any group.
+    heaviest: usize,
+    /// The memory over the fill, its end with the engines still open.
+    mem: Option<Mem>,
+}
+
+/// The thumbnail strip of `doc` filled by `engine` (slice 13's gate):
+/// every page cropped, a watermark on every page (slice 16) and a header
+/// on all of them, its blocks laid out on each (slice 17), then every
+/// page's preview in order as the strip draws them, through a pool of its
+/// own whose two panes pin their groups (12 and 13, 26 and 27, as slice 2
+/// measured it). Each group's overlay is realized when its first page is
+/// drawn, by a realizer that has seen nothing, so its assembly is in the
+/// time. The screen's engines are weighed after each group. The edits are
+/// undone.
+fn strip(doc: &mut Document, engine: RenderEngine) -> Strip {
+    let ids: Vec<PageId> = doc.state().order().iter().copied().collect();
+    let snap = doc.snapshot();
+    cropped(doc, &snap, &ids, HALF_INCH);
+    drop(snap);
+    doc.commit_ops(vec![every_watermark()], "Watermark")
+        .unwrap();
+    let mut paged = header("");
+    paged.texts[1] = "Draft".into();
+    paged.texts[4] = "Page <<1>> of <<N>>".into();
+    set_header_footer(doc, &paged);
+    let pool = EnginePool::new(engine).unwrap();
+    let views = Views::new(pool.clone());
+    for groups in [[12, 13], [26, 27]] {
+        let shown = groups.map(|g| ids[g * GROUP as usize]);
+        let keys = (shown.iter())
+            .map(|&id| drawn(&views, doc, id, 1024))
+            .collect();
+        pool.pin(pool.owner(), keys);
+    }
+    let mut heaviest = 0;
+    let ((took, ()), mem) = with_mem(|| {
+        timed(|| {
+            for (i, &id) in ids.iter().enumerate() {
+                drawn(&views, doc, id, PREVIEW_W);
+                if (i + 1) % GROUP as usize == 0 || i + 1 == ids.len() {
+                    heaviest = heaviest.max(pool.weighed(Budget::Screen));
+                }
+            }
+        })
+    });
+    drop((views, pool));
+    for _ in 0..3 {
+        doc.undo().unwrap();
+    }
+    Strip {
+        rate: f64::from(PAGES) / took.as_secs_f64(),
+        heaviest,
+        mem,
+    }
+}
+
 /// A page of `doc`, whose every page a live header numbers, drawn at 1024
 /// px as the page view draws it, through a pool of its own once a first
 /// page was: the median, each run a page in a group none drew before, by a
 /// realizer that has seen nothing, so its group is realized (every page of
 /// it laid out anew: set, moved or renumbered), its engine opened and the
 /// page rendered cold (proposal 8's draw, and the everyday triggers').
-fn first_drawn(doc: &Document) -> Duration {
-    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
+fn first_drawn(doc: &Document, engine: RenderEngine) -> Duration {
+    let pool = EnginePool::new(engine).unwrap();
     let ids: Vec<PageId> = doc.state().order().iter().copied().collect();
     drawn(&Views::new(pool.clone()), doc, ids[0], 1024);
     let mut run = 0;
@@ -2495,18 +2554,27 @@ fn trim_white_on_the_7k() {
     }
 }
 
+/// [`trim_white_on_the_7k`]'s rows on the `kind` fixture ([`trim_rows`]).
+fn trim_part(kind: Kind) {
+    print_table(
+        &format!("Trim White on the {} 7k (slice 15)", kind.name()),
+        "baseline",
+        &trim_rows(kind, RenderEngine::Pdfium),
+    );
+}
+
 /// Trim White over every page of the `kind` fixture, as Document > Crop
 /// Pages… trims them, every page cropped first: each page measured in a
-/// state that crops it as its file does, drawn under `content_only` at 72
-/// dpi through a pool of its own in the background's budget, as the app's
-/// planner measures them; then its crops lowered and committed by value
-/// on the version it measured. A page whose only change is its crop draws
+/// state that crops it as its file does, drawn by `engine` under
+/// `content_only` at 72 dpi through a pool of its own in the background's
+/// budget, as the app's planner measures them; then its crops lowered and
+/// committed by value on the version it measured. A page whose only change is its crop draws
 /// from its source's base engine there, so a first walk, untimed, counts
 /// the group engines it opens: a look at the pool's open engines a page,
 /// a round trip to its worker each. It reads each page's facts cold, as
 /// the app has by the time it trims, so the second walk, timed, is the
 /// planner's alone. One run, the walk taking seconds.
-fn trim_part(kind: Kind) {
+fn trim_rows(kind: Kind, engine: RenderEngine) -> Vec<Row> {
     let path = fixture(kind);
     let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
     let ids: Vec<PageId> = doc.state().order().iter().copied().collect();
@@ -2520,12 +2588,12 @@ fn trim_part(kind: Kind) {
         let found = trim_white(&views, &snap, lower.clone(), &ids, pad, urgency, progress);
         found.unwrap()
     };
-    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
+    let pool = EnginePool::new(engine).unwrap();
     let groups = GroupsOpened::new(pool.clone());
     let first = walk(&pool, &groups);
     groups.look();
     drop(pool);
-    let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
+    let pool = EnginePool::new(engine).unwrap();
     let (measured, found) = timed(|| walk(&pool, &NoProgress));
     assert_eq!(found, first, "the second walk finds what the first did");
     let opened = pool.opened();
@@ -2537,25 +2605,14 @@ fn trim_part(kind: Kind) {
         doc.commit(tx, opts).unwrap()
     });
     assert!(commit.version.is_some(), "Trim White cropped nothing");
-    let count = |what: &str, n: usize| Row {
-        what: what.into(),
-        now: Some(n as f64),
-        unit: "",
-        baseline: f64::NAN,
-        gate: String::new(),
-    };
-    print_table(
-        &format!("Trim White on the {} 7k (slice 15)", kind.name()),
-        "baseline",
-        &[
-            Row::time("Trim White, all pages, measured", measured, f64::NAN, ""),
-            Row::time("Trim White, its crops committed", committed, f64::NAN, ""),
-            count("Trim White, pages cropped", found.crops.len()),
-            count("Trim White, pages left as they were", found.left.len()),
-            count("Trim White, engines opened", opened),
-            count("Trim White, group engines opened", groups.count()),
-        ],
-    );
+    vec![
+        Row::time("Trim White, all pages, measured", measured, f64::NAN, ""),
+        Row::time("Trim White, its crops committed", committed, f64::NAN, ""),
+        Row::count("Trim White, pages cropped", found.crops.len()),
+        Row::count("Trim White, pages left as they were", found.left.len()),
+        Row::count("Trim White, engines opened", opened),
+        Row::count("Trim White, group engines opened", groups.count()),
+    ]
 }
 
 /// `pages` of `doc` cropped by `m`, as Document > Crop Pages crops them:
@@ -2886,41 +2943,188 @@ fn text_walks_on_the_synthetic_and_heavy_7k() {
             find_as_opened(&doc)
         };
         let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
-        let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
-        let views = Views::new(pool.clone());
-        let snap = doc.snapshot();
-        let params = BlankParams::default();
-        let (blanks, found) = timed(|| blank::find(&snap, &views, None, params, &NoProgress));
-        let found = found.unwrap().len();
-        let blanks_opened = pool.opened();
-        drop((snap, views, pool));
+        let blank_rows = blank_rows(&doc, RenderEngine::Pdfium);
         let every = set_header(header("Draft <<1>>"), None);
         doc.commit_ops(vec![every], "header").unwrap();
         let (find, hits, find_opened) = find_every_page(&doc, SCREEN_ENGINES);
         assert_eq!(hits, PAGES as usize);
-        let count = |what: &str, n: usize| Row {
-            what: what.into(),
-            now: Some(n as f64),
-            unit: "",
-            baseline: f64::NAN,
-            gate: String::new(),
-        };
         let find_what = format!("Find, header on every page, {SCREEN_ENGINES} groups pinned");
+        let mut rows = blank_rows;
+        rows.extend([
+            Row::time("Find, as opened", opened_find, f64::NAN, ""),
+            Row::added("Find, as opened", opened_mem, f64::NAN, ""),
+            Row::held("Find, as opened", opened_mem),
+            Row::time(&find_what, find, f64::NAN, ""),
+            Row::count(&format!("{find_what}, engines opened"), find_opened),
+        ]);
         print_table(
             &format!("text walks on the {} 7k (slice 14)", kind.name()),
             "baseline",
-            &[
-                Row::time("Find Blank Pages, every page", blanks, f64::NAN, ""),
-                count("Find Blank Pages, pages found", found),
-                count("Find Blank Pages, engines opened", blanks_opened),
-                Row::time("Find, as opened", opened_find, f64::NAN, ""),
-                Row::added("Find, as opened", opened_mem, f64::NAN, ""),
-                Row::held("Find, as opened", opened_mem),
-                Row::time(&find_what, find, f64::NAN, ""),
-                count(&format!("{find_what}, engines opened"), find_opened),
-            ],
+            &rows,
         );
     }
+}
+
+/// Find Blank Pages over every page of `doc`, as `sheaf remove-blanks`
+/// runs it, through a pool of `engine`'s of its own.
+fn blank_rows(doc: &Document, engine: RenderEngine) -> Vec<Row> {
+    let pool = EnginePool::new(engine).unwrap();
+    let views = Views::new(pool.clone());
+    let snap = doc.snapshot();
+    let params = BlankParams::default();
+    let (took, found) = timed(|| blank::find(&snap, &views, None, params, &NoProgress));
+    vec![
+        Row::time("Find Blank Pages, every page", took, f64::NAN, ""),
+        Row::count("Find Blank Pages, pages found", found.unwrap().len()),
+        Row::count("Find Blank Pages, engines opened", pool.opened()),
+    ]
+}
+
+/// The rows of the 7k gates that draw, drawn by the pure-Rust engine (M18
+/// slice 28), on each fixture, each part in a process of its own (see
+/// [`run`]). Each is printed beside what the same row is held to under
+/// PDFium, where it's held to anything, and none is held to it: the
+/// pool weighs an engine by what a PDFium one was measured at, and these
+/// rows say what the pure-Rust one takes.
+#[test]
+#[ignore = "gate: cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1"]
+fn drawing_rows_under_the_rust_engine() {
+    for kind in [Kind::Synthetic, Kind::Heavy, Kind::Scanned] {
+        run_parts(
+            "drawing_rows_under_the_rust_engine",
+            kind,
+            &["rust", "rust-trim", "rust-blanks"],
+        );
+    }
+}
+
+/// `rows`, drawn by the pure-Rust engine on the `kind` fixture, beside
+/// PDFium's limits.
+fn print_rust_rows(what: &str, kind: Kind, rows: &[Row]) {
+    let title = format!("{what} on the {} 7k, the pure-Rust engine", kind.name());
+    print_table(&title, "PDFium's limit", rows);
+}
+
+/// [`drawing_rows_under_the_rust_engine`]'s rows of a page, of the page
+/// view's engines and of the thumbnail strip, in the order `gates` takes
+/// PDFium's. The first page and the middle one, each at 1024 px, are drawn
+/// at the size sheaf reads of them, on a file read and opened anew, then
+/// the middle one again.
+fn rust_part(kind: Kind) {
+    const RUST: RenderEngine = RenderEngine::Rust;
+    let path = fixture(kind);
+    let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
+    let middle = PAGES / 2;
+    let limit_mb = mb(SCREEN_BYTES as u64);
+    let mut rows = Vec::new();
+
+    let src = doc.primary().clone();
+    let render = |engine: &EngineDoc, page| {
+        let job = Job::Page {
+            width: 1024,
+            rotation: Rotation::R0,
+        };
+        let size = src.page_size(page);
+        (engine.draw(PageIndex(page), size, job, PixelFormat::Bgra, Draw::ALL)).unwrap()
+    };
+    let open = || {
+        let bytes = sheaf_util::read_file(&path).unwrap();
+        EngineDoc::open_segments(RUST, vec![bytes], None).unwrap()
+    };
+    for (what, page) in [("first", 0), ("middle", middle)] {
+        let (cold, _) = measure(RUNS, || {
+            let (t, engine) = timed(|| {
+                let engine = open();
+                render(&engine, page);
+                engine
+            });
+            drop(engine);
+            t
+        });
+        let what = format!("render 1024 px, cold (open + render), {what} page");
+        rows.push(Row::time(&what, cold, f64::NAN, ""));
+    }
+    let engine = open();
+    render(&engine, middle);
+    let (warm, _) = measure(QUICK_RUNS, || timed(|| render(&engine, middle)).0);
+    drop(engine);
+    rows.push(Row::time("render 1024 px, warm", warm, f64::NAN, ""));
+
+    // The scanned's times and strip are held to nothing under PDFium either.
+    let held = |limit: f64| match kind {
+        Kind::Scanned => f64::NAN,
+        _ => limit,
+    };
+    let realize_limit = kind.realize_gate().map_or(f64::NAN, ms);
+    let pool = EnginePool::new(RUST).unwrap();
+    let realized = realize_open_render(&mut doc, middle, &pool);
+    let what = "realize + open + render 1024 px, edited page";
+    rows.push(Row::time(what, realized, f64::NAN, "").beside(realize_limit, "at most"));
+
+    let weighed = |what: String, heaviest: usize| Row {
+        what,
+        now: Some(mb(heaviest as u64)),
+        unit: "MB",
+        baseline: f64::NAN,
+        gate: String::new(),
+    };
+    let visits = visit_groups(&mut doc, pool);
+    let what = format!("engines after {} groups", visits.visited);
+    let open = Row::count(&format!("{what}, groups open"), visits.groups_open);
+    rows.extend([
+        weighed(format!("{what}, weighed at most"), visits.heaviest).beside(limit_mb, "at most"),
+        Row::added(&what, visits.mem, f64::NAN, "").beside(limit_mb, "at most"),
+        Row::held(&what, visits.mem),
+        open.beside(SCREEN_ENGINES as f64, "at most"),
+    ]);
+
+    let strip = strip(&mut doc, RUST);
+    let rate = Row {
+        what: format!("thumbnail strip, crop + watermark + header, {PREVIEW_W} px"),
+        now: Some(strip.rate),
+        unit: "pages/s",
+        baseline: f64::NAN,
+        gate: String::new(),
+    };
+    let what = "thumbnail strip";
+    rows.extend([
+        rate.beside(held(STRIP_GATE), "at least"),
+        weighed(format!("{what}, engines weighed at most"), strip.heaviest)
+            .beside(held(limit_mb), "at most"),
+        Row::added(what, strip.mem, f64::NAN, "").beside(held(limit_mb), "at most"),
+        Row::held(what, strip.mem),
+    ]);
+
+    // "Page n of N" on every page, unsaved, as the live rows set it.
+    let mut paged = header("");
+    paged.texts[4] = "Page <<1>> of <<N>>".into();
+    set_header_footer(&mut doc, &paged);
+    let what = "\"Page n of N\" on all pages, set, unsaved: a page drawn 1024 px";
+    let drawn = Row::time(what, first_drawn(&doc, RUST), f64::NAN, "");
+    rows.push(drawn.beside(realize_limit, "at most, which PDFium's misses"));
+    print_rust_rows("drawing", kind, &rows);
+}
+
+/// [`drawing_rows_under_the_rust_engine`]'s Trim White, with the memory
+/// over the whole of it: the file opened, and both walks.
+fn rust_trim_part(kind: Kind) {
+    let (mut rows, mem) = with_mem(|| trim_rows(kind, RenderEngine::Rust));
+    rows.push(Row::added(
+        "Trim White, the file opened too",
+        mem,
+        f64::NAN,
+        "",
+    ));
+    print_rust_rows("Trim White", kind, &rows);
+}
+
+/// [`drawing_rows_under_the_rust_engine`]'s Find Blank Pages, with the
+/// memory over it. It draws the pages with no text, so only the scanned's.
+fn rust_blanks_part(kind: Kind) {
+    let doc = sheaf_doc::open::file(&fixture(kind), None).unwrap().doc;
+    let (mut rows, mem) = with_mem(|| blank_rows(&doc, RenderEngine::Rust));
+    rows.push(Row::added("Find Blank Pages", mem, f64::NAN, ""));
+    print_rust_rows("Find Blank Pages", kind, &rows);
 }
 
 /// AddMark (slice 1's AnnotAdd) and a full reorder at 7,000 pages with
@@ -3984,6 +4188,27 @@ struct Row {
 }
 
 impl Row {
+    /// This row of the pure-Rust engine's beside `limit`, what PDFium's is
+    /// held to, `how` (at most, at least); none where that's NaN.
+    fn beside(self, limit: f64, how: &str) -> Row {
+        Row {
+            baseline: limit,
+            gate: if limit.is_nan() { "" } else { how }.into(),
+            ..self
+        }
+    }
+
+    /// A count of `what`.
+    fn count(what: &str, n: usize) -> Row {
+        Row {
+            what: what.into(),
+            now: Some(n as f64),
+            unit: "",
+            baseline: f64::NAN,
+            gate: String::new(),
+        }
+    }
+
     fn time(what: &str, now: Duration, baseline_ms: f64, gate: impl Into<String>) -> Row {
         Row {
             what: what.into(),

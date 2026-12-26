@@ -12,7 +12,7 @@ use sheaf_ops::session::Session;
 use sheaf_ops::views::Views;
 
 use crate::decide::Decisions;
-use crate::renderer::Renderer;
+use crate::renderer::RendererArg;
 
 #[derive(Args)]
 #[command(about = "Remove blank pages from a PDF")]
@@ -45,7 +45,7 @@ pub struct BlanksArgs {
     #[arg(long)]
     force: bool,
     #[command(flatten)]
-    renderer: Renderer,
+    renderer: RendererArg,
     #[command(flatten)]
     decisions: Decisions,
 }

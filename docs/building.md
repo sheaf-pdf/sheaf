@@ -59,6 +59,9 @@ lists them):
   sheaf-app.
 - `just premerge` runs every ignored corpus tier, before a PR merges.
 - `just gates` runs the 7k gates, waiting for a quiet machine first.
+  They're held under PDFium. `just gates drawing_rows_under_the_rust_engine`
+  takes the rows that draw a page with the pure-Rust engine instead, on the
+  same three files, and prints each beside PDFium's limit, held to none.
 - `just glyph-dump <file>` writes what every corpus page shows (its
   glyphs and its text, a line a page): run before and after a change to
   what reads fonts or interprets a page, and `diff` the two files.
