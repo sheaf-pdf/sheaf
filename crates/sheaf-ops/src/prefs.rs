@@ -130,7 +130,9 @@ impl FormPrefs {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RenderPrefs {
     /// What draws the screen, exports, stamps' pictures and, on Windows,
-    /// what's printed.
+    /// what's printed; and the pages Find Blank Pages, Trim White,
+    /// Recognize Text and a plugin read as pictures, so what those find
+    /// and write is by this engine's drawing.
     pub engine: RenderEngine,
 }
 
@@ -532,8 +534,10 @@ pub const TEMPLATE: &str = r##"# sheaf settings
 [render]
 # What draws the pages: "pdfium", or "rust", an engine written in Rust
 # that's still being proven: it doesn't draw everything PDFium does, and
-# draws a font the file doesn't embed in simple outlines. sheaf reads this
-# as it starts, so a change takes effect the next time it does.
+# draws a font the file doesn't embed in simple outlines. Find Blank Pages,
+# Trim White and Recognize Text read the pages as it draws them, so what
+# they find can differ too. sheaf reads this as it starts, so a change takes
+# effect the next time it does.
 # engine = "pdfium"
 
 # A plugin's own settings, which only it reads: a section named after

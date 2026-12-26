@@ -47,3 +47,7 @@ sheaf comments csv binder.pdf -c number,page,author,text --author "Pat Smith" > 
 [what it leaves out](configuration.md#the-engine-that-draws). The command
 line reads no settings, so the app's `[render] engine` doesn't change it.
 `export -f text` draws nothing, so it's the same with either.
+`remove-blanks` judges a page with no text by its picture, so with `rust` it
+can find other pages than with `pdfium`: a page of nothing but lines
+thinner than about half a point is blank to it, and a page the engine says
+it didn't draw whole never is. `--dry-run` shows what it would remove.

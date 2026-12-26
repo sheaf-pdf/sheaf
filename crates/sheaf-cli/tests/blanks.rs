@@ -156,8 +156,11 @@ fn removes_blanks_and_keeps_the_rejects() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Drawn in the pure-Rust engine, the same pages are found, for the same
-/// reasons, and the same go: what `--renderer pdfium` and no flag print.
+/// Drawn in the pure-Rust engine, the same pages of this file are found,
+/// for the same reasons, and the same go: what `--renderer pdfium` and no
+/// flag print. That's of this file, whose one stroke is two points wide, and
+/// not of every file: the pages are judged by the engine's picture, and
+/// sheaf-ops' `tests/blank.rs` holds where the two engines' differ.
 #[test]
 fn the_same_blanks_are_found_in_either_engine() {
     let dir = std::env::temp_dir().join(format!("sheaf-cli-renderer-{}", std::process::id()));

@@ -9,6 +9,13 @@
 //! screen's ([`Urgency`]), so a page is measured as it's drawn and a source
 //! the engine refuses is measured from its groups. Its crops are ops a
 //! planner's transaction commits ([`Trimmed::lower`]).
+//!
+//! The content is what the engine's picture shows, so a crop is each
+//! engine's own where they draw a page differently: what the pure-Rust
+//! engine leaves out of a page, or draws paler than near-white (a line far
+//! thinner than a pixel), is outside the crop it finds. A crop hides and
+//! removes nothing, and the page shows in the same engine, so its picture
+//! is taken as it is, approximate or not.
 
 use std::collections::HashSet;
 use std::sync::Arc;

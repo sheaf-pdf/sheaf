@@ -10,7 +10,18 @@
 //!
 //! The rest are rendered at about 60 dpi and judged by their pixels with
 //! [`sheaf_image::blank`], which the scan pipeline also uses on cleaned
-//! photos.
+//! photos. A picture its engine says isn't all of the page (the pure-Rust
+//! engine's, where it skipped or simplified something:
+//! [`Rendered::approximated`](sheaf_render::Rendered::approximated)) judges
+//! nothing: what wasn't drawn may be the page's content, so the page is
+//! kept, and isn't listed. PDFium says nothing of the kind.
+//!
+//! The verdict is of the engine's picture, so it is each engine's own where
+//! they draw a page differently. The pure-Rust engine draws a line thinner
+//! than a pixel as pale as its share of the pixel, where PDFium draws it a
+//! pixel wide and dark, so a page of nothing but lines a quarter of a point
+//! wide is blank by the one and not by the other (`tests/blank.rs` holds
+//! both).
 //!
 //! A page is read as it's drawn, through the document's views, with its
 //! content alone (M10.5 §10.4): a header or watermark sheaf draws, saved
@@ -191,8 +202,13 @@ pub fn find(
         };
         let (format, budget) = (PixelFormat::Rgba, Budget::Background);
         let rx = views.render(st, id, &content, job, format, u8::MAX, budget);
-        let raster = block_on(rx).context("the render thread is gone")??.raster;
-        let gray = raster.to_gray().context("short render")?;
+        let rendered = block_on(rx).context("the render thread is gone")??;
+        // The engine left something of the page out, or drew it another
+        // way: its picture doesn't say the page is blank.
+        if rendered.approximated {
+            continue;
+        }
+        let gray = rendered.raster.to_gray().context("short render")?;
         let (reason, ink) = match is_blank(&gray, params.sensitivity) {
             Verdict::Blank { ink } => (Reason::Blank, ink),
             Verdict::NearlyBlank { ink } => (Reason::NearlyBlank, ink),

@@ -24,7 +24,8 @@
 //! before the refusal is known and after.
 //!
 //! [`ViewPages`] is a snapshot's pages as OCR reads them: each drawn, and
-//! its text read, with its content alone, in the background's budget.
+//! its text read, with its content alone, in the background's budget. What
+//! is recognized is what the pool's engine drew, approximate or not.
 
 use std::sync::Arc;
 
