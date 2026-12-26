@@ -34,7 +34,9 @@ fetch() { # url dest
     echo "have $2"
   else
     echo "fetching $1"
-    curl -fsSL "$1" -o "$2.part" && mv "$2.part" "$2"
+    # A server too busy to answer (GitHub's 503s) is asked again, for up to
+    # about a minute; a file that isn't there (404) fails at once.
+    curl -fsSL --retry 6 --retry-connrefused "$1" -o "$2.part" && mv "$2.part" "$2"
   fi
 }
 
