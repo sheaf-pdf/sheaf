@@ -121,6 +121,20 @@ lists them):
 - `just text-compare <a> <b>` lists the pages whose text got worse from
   one of those files to another, a line each: run `tier-text` with
   `SHEAF_TEXT_DUMP` before and after a change to what lays text out.
+- `just tier-shadow` draws every page of the same files with the pure-Rust
+  engine and with PDFium, 612 pixels wide with annotations and widgets, and
+  a turned tile of each file's first page, and scores each pair of
+  pictures with the PDF family's rubric. How many come to each grade, how
+  many are blank under both, how many the pure-Rust engine draws
+  approximately and how many an engine refuses, by why, is held exactly,
+  by set, in `crates/sheaf-ops/tests/shadow_corpus_held.tsv`
+  (`SHEAF_SHADOW_WRITE_HELD=1` writes it from a whole run). It gates
+  nothing but itself: the two engines differ, and a count that moves is
+  read before it's written. It's in `just premerge`, about 17 minutes.
+  `SHEAF_SHADOW_DUMP=<an absolute path>` also writes a line a picture,
+  `SHEAF_SHADOW_ONLY=<corpus paths, comma-separated>` narrows it (nothing
+  held), and `SHEAF_SHADOW_OUT=<an absolute directory>` keeps each
+  divergent pair side by side as a PNG, or every pair of a narrowed run.
 - `just tier-pages` sets the page table beside PDFium over the scans,
   signatures and conformance suites and the pool sample: each file PDFium
   opens opens as a source, with PDFium's count of pages, each at

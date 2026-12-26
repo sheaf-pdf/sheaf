@@ -439,6 +439,20 @@ impl Pictures {
         self.doc.draw(PageIndex(page), size, job, format, draw)
     }
 
+    /// [`draw`](Self::draw), and whether the engine drew the page
+    /// approximately ([`EngineDoc::draw_telling`]). For tests.
+    #[cfg(any(test, feature = "oracle"))]
+    pub fn draw_telling(
+        &self,
+        page: u32,
+        job: Job,
+        format: PixelFormat,
+        draw: Draw,
+    ) -> Result<(Raster, bool)> {
+        let size = self.page_size(page);
+        (self.doc).draw_telling(PageIndex(page), size, job, format, draw)
+    }
+
     /// Page `page`, `width` pixels wide, RGBA, transparent where
     /// nothing is drawn ([`EngineDoc::render_transparent`]).
     pub fn transparent(&self, page: u32, width: u32) -> Result<Raster> {

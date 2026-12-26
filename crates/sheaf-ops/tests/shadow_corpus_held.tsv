@@ -1,0 +1,62 @@
+# How many pages of the files the tier reads the pure-Rust engine draws as
+# near PDFium as each of the rubric's grades, and how many an engine doesn't
+# draw, a column a set: what `just tier-shadow` holds, each count exactly
+# (tests/shadow_corpus.rs says what each is of). A count that moves is read
+# first, then written: SHEAF_SHADOW_WRITE_HELD=1 over every file writes the
+# lines again, after these.
+count	forms	pool sample	scans	PDF/UA
+files	4392	400	709	540
+file:unread	3	0	0	0
+file:pdfium	0	0	0	0
+file:rust	0	0	0	0
+file:neither	1	0	0	0
+pages	24256	22792	5697	1264
+exact	0	0	0	8
+imperceptible	14	23	22	3
+subtle	146	337	125	6
+noticeable	11760	13346	4178	772
+divergent	12252	8959	1330	468
+blank	34	127	42	7
+rust:budget	0	0	0	0
+rust:dimensions	0	0	0	0
+rust:unreadable	0	0	0	0
+rust:locked	45	0	0	0
+rust:rasterizer	0	0	0	0
+rust:no-page	0	0	0	0
+rust:other	0	0	0	0
+pdfium:budget	0	0	0	0
+pdfium:dimensions	0	0	0	0
+pdfium:unreadable	0	0	0	0
+pdfium:locked	0	0	0	0
+pdfium:rasterizer	0	0	0	0
+pdfium:no-page	0	0	0	0
+pdfium:other	0	0	0	0
+neither	0	0	0	0
+unscored	0	0	0	0
+unopened	5	0	0	0
+approximated	14284	10799	521	239
+tiles	4389	400	709	540
+tile:exact	2	0	0	0
+tile:imperceptible	23	13	12	1
+tile:subtle	91	72	69	2
+tile:noticeable	1708	207	447	98
+tile:divergent	2358	101	173	52
+tile:blank	201	7	8	387
+tile:rust:budget	0	0	0	0
+tile:rust:dimensions	0	0	0	0
+tile:rust:unreadable	0	0	0	0
+tile:rust:locked	5	0	0	0
+tile:rust:rasterizer	0	0	0	0
+tile:rust:no-page	0	0	0	0
+tile:rust:other	0	0	0	0
+tile:pdfium:budget	0	0	0	0
+tile:pdfium:dimensions	0	0	0	0
+tile:pdfium:unreadable	0	0	0	0
+tile:pdfium:locked	0	0	0	0
+tile:pdfium:rasterizer	0	0	0	0
+tile:pdfium:no-page	0	0	0	0
+tile:pdfium:other	0	0	0	0
+tile:neither	0	0	0	0
+tile:unscored	0	0	0	0
+tile:unopened	1	0	0	0
+tile:approximated	3049	224	83	77
