@@ -237,7 +237,7 @@ fn an_unsaved_header_leaves_a_blank_page_blank() {
     let gray = block_on(rx).unwrap().unwrap().raster.to_gray().unwrap();
     let verdict = is_blank(&gray, Sensitivity::default());
     assert!(!matches!(verdict, Verdict::Blank { .. }), "{verdict:?}");
-    let text = Text::new(views, Budget::Screen);
+    let text = Text::new(views.realizer().clone());
     let o = TextOpts { inputs: screen };
     let shown = TextService::chars(&text, &doc.snapshot(), empty, &o).unwrap();
     let shown = shown.text(0, shown.len());

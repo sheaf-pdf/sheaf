@@ -275,8 +275,12 @@ impl Doc {
         #[cfg(feature = "plugins")]
         let plugin_cell = Arc::new(arc_swap::ArcSwap::from_pointee(model.published()));
         let views = Views::new(engines());
-        let text = Text::new(views.clone(), Budget::Screen);
+        let text = Text::new(views.realizer().clone());
         let strip_pins = Pins::new(views.pool());
+        let forms = crate::form_bar::Forms {
+            kind: model.primary().form_kind(),
+            ..Default::default()
+        };
         Doc {
             model,
             views,
@@ -335,7 +339,7 @@ impl Doc {
             attachments: Vec::new(),
             collection: None,
             attachment_selected: None,
-            forms: Default::default(),
+            forms,
             layers: Vec::new(),
             layers_hidden: HashSet::new(),
             layers_chosen: false,
@@ -1171,8 +1175,8 @@ impl DocView {
 
     /// Show a file as it opens, a source in `store`, as the primary source
     /// under `name`, and read the rest of it on a background thread (see
-    /// [`Self::finish_open`]); its engine opens on the render worker,
-    /// asked its form ([`Self::ask_form_type`]). How it `came` says what
+    /// [`Self::finish_open`]); its engine opens on the render worker
+    /// ([`Self::open_base_engine`]). How it `came` says what
     /// the document knows of its file, for its record: the file as it was
     /// read, or a restored document's base with what its recovery sidecar
     /// holds that the file hasn't got.
@@ -1205,7 +1209,7 @@ impl DocView {
     /// Show `model` as its primary, `src`, opens, measured at `scale`, and
     /// read the rest of it on a background thread ([`Self::finish_open`]),
     /// a `recovered` one staying unsaved; its engine opens on the render
-    /// worker, asked its form ([`Self::ask_form_type`]).
+    /// worker ([`Self::open_base_engine`]).
     fn show_opening(
         &mut self,
         model: Document,
@@ -1216,7 +1220,7 @@ impl DocView {
     ) {
         self.sidecar_of = None;
         self.state = State::Ready(Box::new(Doc::new(model, cx.focus_handle(), scale)));
-        self.ask_form_type(cx);
+        self.open_base_engine(cx);
         self.finish_open(src, recovered, cx);
     }
 
@@ -1282,7 +1286,7 @@ impl DocView {
         }
         // A primary of no pages, made in memory, draws nothing.
         if drawn {
-            self.ask_form_type(cx);
+            self.open_base_engine(cx);
         }
     }
 
@@ -1376,19 +1380,18 @@ impl DocView {
         self.on_change(&ChangeSet::opened(v, v, label, model.state()), cx);
     }
 
-    /// Ask the primary file's base engine what form the file has, which
-    /// opens it on the render worker before the first page asks: the form
-    /// bar's guess until the form is read. That the engine didn't open is
-    /// the document's notice: its pages then draw nothing, unless PDFium
-    /// refused the file, whose pages are then drawn, and their text read,
-    /// from sheaf's copy (`sheaf_ops::views`).
-    fn ask_form_type(&mut self, cx: &mut Context<Self>) {
+    /// Open the primary file's base engine on the render worker, before the
+    /// first page asks for it. That the engine didn't open is the
+    /// document's notice: its pages then draw nothing, unless PDFium
+    /// refused the file, whose pages are then drawn from sheaf's copy
+    /// (`sheaf_ops::views`).
+    fn open_base_engine(&mut self, cx: &mut Context<Self>) {
         let State::Ready(doc) = &self.state else {
             return;
         };
         let primary = doc.model.primary().id();
         let target = doc.views.base(doc.model.primary(), Budget::Screen);
-        let rx = doc.views.pool().form_type(target);
+        let rx = doc.views.pool().open(target);
         let (timing, launched, asked) = (self.timing, self.launched, Instant::now());
         cx.spawn(async move |this, cx| {
             let Ok(answer) = rx.await else { return };
@@ -1400,7 +1403,7 @@ impl DocView {
                     return;
                 }
                 match answer {
-                    Ok(form_type) => {
+                    Ok(()) => {
                         if timing {
                             eprintln!(
                                 "[timing] engine: open in {:?}, {:?} since launch",
@@ -1408,7 +1411,6 @@ impl DocView {
                                 launched.elapsed()
                             );
                         }
-                        doc.forms.form_type = form_type;
                     }
                     Err(e) if is_refused(&e) => {
                         doc.notice = Some(
@@ -9106,39 +9108,54 @@ mod tests {
         assert!(ran.load(Ordering::Relaxed));
     }
 
-    /// The form bar learns the file's form from its base engine, which
-    /// the render worker opens when the view asks it, beside the first
-    /// page: an AcroForm, and none until it's said.
+    /// The form bar knows the file's kind of form from its source as the
+    /// view opens, before the form is read or an engine asked: a form that
+    /// is XFA alone has its bar at once. The base engine then opens on the
+    /// render worker when the view asks for it, with nothing to say.
     #[test]
     #[cfg(target_os = "linux")]
-    fn the_form_type_comes_from_the_primary_s_engine() {
-        use sheaf_render::FormType;
+    fn the_form_bar_shows_before_an_engine_opens() {
+        use sheaf_doc::pdf::forms::FormKind;
         use std::sync::atomic::{AtomicBool, Ordering};
         let dir = tempfile::Builder::new().prefix("sheaf-").tempdir().unwrap();
-        let path = dir.path().join("every-kind.pdf");
-        std::fs::write(&path, sheaf_doc::forms::fixture::every_kind().bytes()).unwrap();
+        let path = dir.path().join("xfa-only.pdf");
+        let mut only = sheaf_doc::forms::fixture::every_kind();
+        only.xfa_only();
+        std::fs::write(&path, only.bytes()).unwrap();
         let (model, _) = as_the_view_opens(&path, false).unwrap();
         let ran = Arc::new(AtomicBool::new(false));
         gpui_platform::headless().run({
             let ran = ran.clone();
             move |cx| {
                 let view = view_of(model, &path, cx);
-                view.update(cx, |v, cx| {
-                    assert_eq!(shown(v).forms.form_type, FormType::None);
-                    v.ask_form_type(cx);
+                let base = view.update(cx, |v, cx| {
+                    let doc = shown(v);
+                    assert_eq!(doc.forms.kind, FormKind::XfaFull);
+                    assert!(doc.forms.primary.is_none());
+                    assert_eq!(doc.form_bar(), Some(crate::form_bar::XFA_ONLY));
+                    let base = EngineKey::Base(doc.model.primary().id());
+                    assert!(!doc.views.pool().open_engines().contains(&base));
+                    v.open_base_engine(cx);
+                    base
                 });
                 cx.spawn(async move |cx| {
-                    let said = |cx: &mut gpui::AsyncApp| {
-                        cx.update(|cx| view.update(cx, |v, _| shown(v).forms.form_type))
+                    let open = |cx: &mut gpui::AsyncApp| {
+                        cx.update(|cx| {
+                            view.update(cx, |v, _| {
+                                shown(v).views.pool().open_engines().contains(&base)
+                            })
+                        })
                     };
+                    let tick = std::time::Duration::from_millis(10);
                     for _ in 0..1000 {
-                        if said(cx) != FormType::None {
+                        if open(cx) {
                             break;
                         }
-                        let tick = std::time::Duration::from_millis(10);
                         cx.background_executor().timer(tick).await;
                     }
-                    assert_eq!(said(cx), FormType::AcroForm);
+                    assert!(open(cx));
+                    // Its answer reaches the view.
+                    cx.background_executor().timer(tick).await;
                     cx.update(|cx| view.update(cx, |v, _| assert!(shown(v).notice.is_none())));
                     ran.store(true, Ordering::Relaxed);
                     cx.update(|cx| cx.quit());
@@ -9155,7 +9172,7 @@ mod tests {
     /// render asked of it finds it refused, tells the source, and draws
     /// the page from its group instead; the next frame views the page on
     /// its group under the same key, so the image that landed is the one
-    /// shown and nothing is asked again. The form type's ask then finds the
+    /// shown and nothing is asked again. Opening it then finds the
     /// engine refused too, and the notice says the pages are sheaf's copy;
     /// and Find finds a page's text, and the Select tool reads it, from its
     /// group (slice 14).
@@ -9189,7 +9206,7 @@ mod tests {
                     assert!(matches!(pl.view.engine, EngineKey::Group(..)));
                     assert_eq!((pl.view.key, pl.shows), (want.view.key, want.view.key));
                     assert!(had(doc, &preview(&next, 0)));
-                    view.ask_form_type(cx);
+                    view.open_base_engine(cx);
                 });
                 cx.spawn(async move |cx| {
                     let notice = |cx: &mut gpui::AsyncApp| {

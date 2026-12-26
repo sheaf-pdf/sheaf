@@ -271,7 +271,7 @@ fn of_memory(kind: MemoryKind) -> Option<Made> {
     match kind {
         MemoryKind::Blank | MemoryKind::Images | MemoryKind::Summary => Some(Made::Built),
         MemoryKind::Library => Some(Made::Merged),
-        MemoryKind::Recovered | MemoryKind::Comments => None,
+        MemoryKind::Recovered | MemoryKind::Comments | MemoryKind::Printed => None,
     }
 }
 

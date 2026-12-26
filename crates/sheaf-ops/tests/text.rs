@@ -1,22 +1,26 @@
-//! A document's text (M10.5 §10.5, slice 14): each page's characters read
-//! from its realization, as it draws under the caller's inputs. An
+//! A document's text (M10.5 §10.5, slice 14; M18 slice 27): each page's
+//! characters, read by the PDF family from the document's objects as the
+//! page draws under the caller's inputs, beside PDFium's. An
 //! untouched page, an inserted file's (turned, its text read upright), a
 //! duplicate, a crop and a page with recognized text and a header not yet
 //! saved each have their words, the header and the recognized words only
 //! under inputs that draw them, and a page edited where its content alone
 //! isn't has its base page's characters where PDFium puts them. A source
-//! PDFium refuses has its text from its groups, even a page asked of
-//! before the refusal was known, as the saved file has it. Characters are
+//! PDFium refuses has the text the saved file has, before the refusal is
+//! known and after. What a page is read from, its delta's objects, reads to
+//! the bit as the bytes it's drawn from do; reading opens no engine and
+//! waits for none; a page that doesn't read fails alone; and a text's
+//! thread ends with it. Characters are
 //! kept by render key: asked again, or of a duplicate, they're at hand,
 //! and an edit reads them again. A search walks the pages in the
-//! document's order and hits each where it draws, a refused source's
-//! through its groups. A plugin reads each page as the file will draw it,
+//! document's order and hits each where it draws, a refused source's too.
+//! A plugin reads each page as the file will draw it,
 //! recognized text and a header not yet saved with it, but no field's
 //! value. Recognized text sheaf saved over a page whose content leaves
 //! its graphics state changed stays on its words under a header set
 //! later, on the screen and saved (slice 18). Over the corpus's turned or
-//! offset pages, a duplicate's characters, read from its group's
-//! realization, are its source page's within 1/16 pt.
+//! offset pages, a duplicate's characters are its source page's within 1/16
+//! pt, as PDFium reads its group's realization and as the text does.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself; the
 //! corpus test skips without the corpus.
@@ -29,10 +33,10 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::executor::block_on;
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
-use sheaf_doc::geom::Geom;
+use sheaf_doc::geom::{Affine, Geom};
 use sheaf_doc::materialize::How;
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, XrefKind, dictionary};
-use sheaf_doc::realize::{EngineKey, GroupKey, ViewInputs};
+use sheaf_doc::realize::{EngineKey, GroupKey, OcgOverride, Realizer, ViewInputs};
 use sheaf_doc::serialize::fixture::revision_cut_out;
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::text_layer::fixture as saved;
@@ -41,11 +45,12 @@ use sheaf_doc::{
     Box2, DocState, Document, OcrWord, PageChars, PageId, Query, Store, TextOpts, TextService,
 };
 use sheaf_edit::{Margins, Rotation};
+use sheaf_image::raster::PixelFormat;
 use sheaf_ops::text::{Found, Text};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, PageIndex, is_refused};
+use sheaf_render::{Budget, Draw, Job, Opener, PageIndex, Req, Target, is_refused};
 
-use common::{file, opened, ready, views, written};
+use common::{file, opened, read_apart, ready, views, written};
 
 /// A Letter page the file turns 90°, its crop box off the origin, with
 /// "Inserted upright" drawn up it: upright as the page shows.
@@ -141,9 +146,97 @@ fn differ(ours: &PageChars, theirs: &PageChars) -> Option<String> {
             theirs.upright
         ));
     }
+    apart_at(ours, theirs, near)
+}
+
+/// [`differ`], of pages with text in a standard 14 font nothing gives the
+/// heights of, as these fixtures' and sheaf's own headers are: the family
+/// takes Adobe's, PDFium those of the face it draws in, each taller (M18
+/// slice 27, `sheaf-render/tests/text_page.rs`'s `GUESSED`). So each such
+/// character's box is PDFium's along the line, but for ink the system's
+/// face draws past its advance ([`INK_PAST`]), and lies within it across
+/// ([`guessed`]); and that it isn't as tall as PDFium's is held too, of
+/// every one: what's held differs. The words `given`, each of which the
+/// page must have, are in a font that gives its heights (recognized text's,
+/// which sheaf embeds): their characters' boxes, and those of the spaces
+/// drawn beside them, are PDFium's on every side, as [`differ`] holds them.
+fn differ_but_heights(ours: &PageChars, theirs: &PageChars, given: &[&str]) -> Option<String> {
+    let sizes = |c: &PageChars| (c.len(), c.upright);
+    if sizes(ours) != sizes(theirs) {
+        return differ(ours, theirs);
+    }
+    let mut exact = vec![false; ours.len()];
+    let words = ours.words();
+    for word in given {
+        let found: Vec<_> = words.iter().filter(|(w, ..)| w == word).collect();
+        if found.is_empty() {
+            return Some(format!("no word {word:?} with its font's heights"));
+        }
+        for (_, (from, to), _) in found {
+            exact[*from..*to].fill(true);
+        }
+    }
+    // A space drawn beside such a word is in its font.
+    let beside: Vec<usize> = (0..exact.len())
+        .filter(|&i| ours.glyphs[i].ch == ' ')
+        .filter(|&i| (i > 0 && exact[i - 1]) || exact.get(i + 1) == Some(&true))
+        .collect();
+    for i in beside {
+        exact[i] = true;
+    }
+    let pairs = ours.glyphs.iter().zip(&theirs.glyphs).zip(exact);
+    for (at, ((g, h), exact)) in pairs.enumerate() {
+        let said = || Some(format!("character {at}: {g:?}, theirs {h:?}"));
+        if g.ch != h.ch || g.line != h.line {
+            return said();
+        }
+        match (g.rect, h.rect) {
+            (None, None) => {}
+            (Some(r), Some(s)) if exact && near(r, s) => {}
+            (Some(r), Some(s)) if !exact && guessed(ours.upright, r, s) => {
+                if near(r, s) {
+                    return Some(format!("character {at}: its height is PDFium's, {g:?}"));
+                }
+            }
+            _ => return said(),
+        }
+    }
+    None
+}
+
+/// How far past a character's advance PDFium's box of it may reach along
+/// the line, in heights of that box. PDFium's box is the advance joined
+/// with the glyph's ink, ours the advance alone. The faces PDFium is built
+/// with, which it draws the standard 14 in on a Linux with no Arial, keep
+/// their ink within it here; the system's, on Windows and macOS, needn't:
+/// Arial's `r` reaches 0.014 em past its own, its `f` 0.035, of a box
+/// 1.117 em high.
+const INK_PAST: f32 = if cfg!(target_os = "linux") {
+    0.0
+} else {
+    1.0 / 24.0
+};
+
+/// Whether box `a` is `b` along a line that reads upright turned `by`, but
+/// for ink past it ([`INK_PAST`]), and within it across.
+fn guessed(by: Rotation, a: Box2, b: Box2) -> bool {
+    let up = Affine::upright(by);
+    let (a, b) = (up.apply_box(a), up.apply_box(b));
+    let by = 1.0 / 16.0;
+    let past = b.h * INK_PAST + by;
+    inside(a, b, by) && a.x - b.x <= past && b.right() - a.right() <= past
+}
+
+/// The first character of two pages as long as each other that differs, in
+/// itself, its line or its box, by `alike`.
+fn apart_at(
+    ours: &PageChars,
+    theirs: &PageChars,
+    alike: impl Fn(Box2, Box2) -> bool,
+) -> Option<String> {
     let at = (ours.glyphs.iter().zip(&theirs.glyphs)).position(|(g, h)| {
         let boxed = match (g.rect, h.rect) {
-            (Some(r), Some(s)) => near(r, s),
+            (Some(r), Some(s)) => alike(r, s),
             (r, s) => r.is_none() && s.is_none(),
         };
         g.ch != h.ch || g.line != h.line || !boxed
@@ -179,7 +272,8 @@ fn word(text: &str, x: f32, y: f32, w: f32) -> OcrWord {
 /// saved each have their words, the recognized ones inside the words'
 /// boxes. With the page's content alone, the header and the recognized
 /// text aren't there, and a page realized for an edit has its base page's
-/// characters within 1/16 pt.
+/// characters as PDFium reads them, within 1/16 pt but for their heights
+/// ([`differ_but_heights`]).
 #[test]
 fn chars_come_from_each_page_s_realization() {
     let mut d = opened(file(4, XrefKind::Table), "a.pdf", None);
@@ -208,7 +302,7 @@ fn chars_come_from_each_page_s_realization() {
         .unwrap()
         .0;
     let views = views();
-    let text = Text::new(views.clone(), Budget::Screen);
+    let text = Text::new(views.realizer().clone());
     let (screen, content) = (ViewInputs::screen(), ViewInputs::content_only());
     let engine = |p, inputs: &ViewInputs| views.view(st, p, inputs).unwrap().engine;
     assert!(matches!(engine(p3, &screen), EngineKey::Group(..)));
@@ -264,17 +358,17 @@ fn chars_come_from_each_page_s_realization() {
     for (page, index) in [(copy, 1), (p2, 2), (p3, 3)] {
         let ours = read(&text, &d, page, &content);
         let theirs = pdfium_s(&primary, index);
-        assert_eq!(differ(&ours, &theirs), None, "{page:?}");
+        assert_eq!(differ_but_heights(&ours, &theirs, &[]), None, "{page:?}");
     }
 }
 
 /// A source PDFium refuses (as it does the corpus's 4422502) has its text
-/// from its groups, as it's drawn: a page left alone, asked of before
-/// the refusal is known, is read from its group once the base engine's
-/// failed open has told the source; and every page, the one with a header
-/// too, reads as the saved file's page does.
+/// all the same: a page left alone reads as its source page without an
+/// engine to refuse it, and every page, the one with a header too, reads
+/// as the saved file's page does, before the refusal is known, and after,
+/// when each is drawn from its group.
 #[test]
-fn a_refused_source_s_text_comes_from_its_groups() {
+fn a_refused_source_s_text_is_the_saved_file_s() {
     let bytes = revision_cut_out(file(3, XrefKind::Table));
     let refused = PdfiumEngine::open_bytes(bytes.clone().into(), None).err();
     assert!(is_refused(&refused.expect("PDFium refuses it")));
@@ -283,27 +377,38 @@ fn a_refused_source_s_text_comes_from_its_groups() {
     let header = fx::set_header(fx::header("Draft"), Some(&[p1]));
     d.commit_ops(vec![header], "Header").unwrap();
     let views = views();
-    let text = Text::new(views.clone(), Budget::Screen);
     let screen = ViewInputs::screen();
-    let view = views.view(d.state(), p0, &screen).unwrap();
-    assert!(matches!(view.engine, EngineKey::Base(_)));
-    assert!(!d.primary().base_refused());
-    let first = read(&text, &d, p0, &screen);
-    assert!(d.primary().base_refused());
-    assert_eq!(words(&first), ["page", "0"]);
     let saved = sheaf_doc::save::rewrite(&d).unwrap();
-    for (at, page) in [p0, p1, p2].into_iter().enumerate() {
-        let view = views.view(d.state(), page, &screen).unwrap();
-        assert!(matches!(view.engine, EngineKey::Group(..)), "{at}");
-        let ours = read(&text, &d, page, &screen);
-        assert_eq!(differ(&ours, &pdfium_s(&saved, at as u32)), None, "{at}");
+    for refused in [false, true] {
+        if refused {
+            d.primary().refuse_base();
+        }
+        // Nothing read before is kept.
+        let text = Text::new(views.realizer().clone());
+        for (at, page) in [p0, p1, p2].into_iter().enumerate() {
+            let engine = views.view(d.state(), page, &screen).unwrap().engine;
+            let grouped = matches!(engine, EngineKey::Group(..));
+            assert_eq!(grouped, refused || page == p1, "{at}");
+            let ours = read(&text, &d, page, &screen);
+            assert_eq!(
+                differ_but_heights(&ours, &pdfium_s(&saved, at as u32), &[]),
+                None,
+                "{at}"
+            );
+        }
+        assert_eq!(words(&read(&text, &d, p0, &screen)), ["page", "0"]);
+        assert_eq!(
+            sorted(&read(&text, &d, p1, &screen)),
+            ["1", "Draft", "page"]
+        );
+        let alone = read(&text, &d, p1, &ViewInputs::content_only());
+        assert_eq!(words(&alone), ["page", "1"]);
+        assert_eq!(
+            d.primary().base_refused(),
+            refused,
+            "reading asks no engine"
+        );
     }
-    assert_eq!(
-        sorted(&read(&text, &d, p1, &screen)),
-        ["1", "Draft", "page"]
-    );
-    let alone = read(&text, &d, p1, &ViewInputs::content_only());
-    assert_eq!(words(&alone), ["page", "1"]);
 }
 
 /// What a search of `st` for `q` under `inputs` found, page by page: each
@@ -361,7 +466,7 @@ fn literal(query: &str) -> Query {
 /// ones among them; and the header and the recognized words, and a phrase
 /// running from the page's own line onto theirs, are found on their page
 /// under the screen's inputs, and not with the page's content alone. A
-/// source PDFium refuses is searched through its groups.
+/// source PDFium refuses is searched as any other.
 #[test]
 fn a_search_walks_the_document_s_order() {
     let mut d = opened(file(4, XrefKind::Table), "a.pdf", None);
@@ -387,7 +492,7 @@ fn a_search_walks_the_document_s_order() {
     let [turned, copy] = [1, 3].map(|i| st.page_at(i).unwrap());
     assert_eq!(st.def(turned).unwrap().base.src.id(), inserted.id());
     assert!(st.def(copy).unwrap().copy > 0);
-    let text = Text::new(views(), Budget::Screen);
+    let text = Text::new(Arc::new(Realizer::new()));
     let (screen, content) = (ViewInputs::screen(), ViewInputs::content_only());
 
     let pages = [p0, p1, copy, p2, p3];
@@ -421,9 +526,7 @@ fn a_search_walks_the_document_s_order() {
     let alone = searched(&text, &st, numbers, &content);
     assert_eq!(alone.last(), Some(&(at(p3), p3, vec!["3".to_string()])));
 
-    // The refused source's first page is viewed on its base engine, as
-    // nothing has tried it yet, and read from its group (the walk's
-    // fallback); the pages after it view their groups.
+    // A refused source is searched without an engine to find it out.
     let mut d = opened(
         revision_cut_out(file(3, XrefKind::Table)),
         "refused.pdf",
@@ -435,16 +538,14 @@ fn a_search_walks_the_document_s_order() {
         "Header",
     )
     .unwrap();
-    let (views, st) = (views(), d.state().clone());
-    let view = views.view(&st, p[0], &screen).unwrap();
-    assert!(matches!(view.engine, EngineKey::Base(_)));
-    let text = Text::new(views, Budget::Screen);
+    let st = d.state().clone();
+    let text = Text::new(Arc::new(Realizer::new()));
     let found = searched(&text, &st, literal("page"), &screen);
     let want: Vec<_> = (0..3)
         .map(|i| (i, p[i], vec!["page".to_string()]))
         .collect();
     assert_eq!(found, want);
-    assert!(d.primary().base_refused());
+    assert!(!d.primary().base_refused());
     let found = searched(&text, &st, literal("draft"), &screen);
     assert_eq!(found, [(1, p[1], vec!["Draft".to_string()])]);
 }
@@ -459,7 +560,7 @@ fn chars_are_cached_by_render_key() {
     let mut d = opened(file(2, XrefKind::Table), "a.pdf", None);
     let [p0, p1] = [0, 1].map(|i| d.page(i).unwrap());
     let screen = ViewInputs::screen();
-    let text = Text::new(views(), Budget::Screen);
+    let text = Text::new(Arc::new(Realizer::new()));
     let st = d.state().clone();
     assert!(text.cached(&st, p0, &screen).is_none());
     let first = block_on(text.chars(&st, p0, &screen)).unwrap().unwrap();
@@ -491,12 +592,349 @@ fn chars_are_cached_by_render_key() {
     assert!(Arc::ptr_eq(&back, &first));
 }
 
+/// Every page of `d` whose text, under any consumer's inputs, isn't to the
+/// bit what sheaf's own reader and the family read from the bytes it's
+/// drawn from ([`read_apart`]).
+fn apart(name: &str, d: &Document) -> Vec<String> {
+    let realizer = Realizer::new();
+    let every = [
+        ("screen", ViewInputs::screen()),
+        ("plugin text", ViewInputs::plugin_text()),
+        ("content", ViewInputs::content_only()),
+        ("print", ViewInputs::print(true)),
+    ];
+    let mut out = Vec::new();
+    for (at, &page) in d.state().order().iter().enumerate() {
+        for (how, inputs) in &every {
+            let (_, apart) = read_apart(&realizer, d.state(), page, inputs).unwrap();
+            out.extend(apart.map(|a| format!("{name}, page {at}, {how}: {a}")));
+        }
+    }
+    out
+}
+
+/// What a page is read from, its delta's objects before they're bytes,
+/// reads to the bit as the bytes it's drawn from do, opened with sheaf's
+/// own reader; and a page left alone reads the same from its source and
+/// from its delta. On every page these tests read: pages left alone, an
+/// inserted file's turned page, a duplicate, a crop, recognized text with
+/// a header, a file PDFium refuses (whose groups are files of their own
+/// once it's known), a filled form, the fallback font, recognized text
+/// saved over an unbalanced page, and encrypted files.
+#[test]
+fn a_page_reads_as_the_bytes_it_s_drawn_from() {
+    use sheaf_doc::content::fixture::{FALLBACK_TEXT, fallback_page};
+    use sheaf_doc::forms::fixture::{Form, row};
+    use sheaf_doc::serialize::fixture::{USER, encrypted, form, rc4_aes_128_and_aes_256};
+
+    let header = |d: &mut Document, on: Option<&[PageId]>| {
+        let header = fx::set_header(fx::header("Draft"), on);
+        d.commit_ops(vec![header], "Header").unwrap();
+    };
+    let mut found = Vec::new();
+
+    let mut d = opened(file(4, XrefKind::Stream), "a.pdf", None);
+    let [p1, p2, p3] = [1, 2, 3].map(|i| d.page(i).unwrap());
+    let kind = BlobKind::file(Path::new("turned.pdf"), None);
+    let inserted = d.store().open(turned().into(), kind).unwrap();
+    let ops = vec![
+        fx::insert(&inserted, 0..1, "turned.pdf", None),
+        fx::duplicate(&[p1]),
+    ];
+    d.commit_ops(ops, "Insert").unwrap();
+    let seen = vec![word("Total", 300.0, 600.0, 50.0)];
+    let layer = sheaf_doc::text_layer::from_engine(seen, &d.geom(p3), "test");
+    d.commit_ops(fx::ocr([(p3, Arc::new(layer))]), "OCR")
+        .unwrap();
+    crop(&mut d, p2);
+    header(&mut d, Some(&[p3]));
+    found.extend(apart("a file edited", &d));
+    // Every page of the inserted file too, turned as its file turns it.
+    header(&mut d, None);
+    found.extend(apart("a header on every page", &d));
+
+    let mut d = opened(
+        revision_cut_out(file(3, XrefKind::Table)),
+        "refused.pdf",
+        None,
+    );
+    let p1 = d.page(1).unwrap();
+    header(&mut d, Some(&[p1]));
+    found.extend(apart("a file PDFium refuses", &d));
+    d.primary().refuse_base();
+    found.extend(apart("a file PDFium has refused", &d));
+
+    let mut form_file = Form::new(2);
+    for page in 0..2 {
+        let field = form_file.text(&format!("ssn{page}"), page, row(5));
+        form_file.fill(field, "SECRET 123-45-6789");
+    }
+    let mut block = Vec::new();
+    saved::block_page().save_to(&mut block).unwrap();
+    for (name, bytes) in [
+        ("a filled form", form_file.bytes()),
+        ("the fallback font", fallback_page(FALLBACK_TEXT)),
+        ("saved recognized text", block),
+    ] {
+        let mut d = opened(bytes, name, None);
+        found.extend(apart(name, &d));
+        header(&mut d, None);
+        found.extend(apart(&format!("{name}, a header on it"), &d));
+    }
+
+    let plain = form();
+    for (name, state) in rc4_aes_128_and_aes_256(&plain) {
+        for bytes in encrypted(&plain, &state, |_| {}) {
+            let mut d = opened(bytes, name, Some(USER));
+            found.extend(apart(name, &d));
+            header(&mut d, None);
+            found.extend(apart(&format!("{name}, a header on it"), &d));
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Reading a page and searching a document open no engine, and wait for
+/// none: with the pool's worker held inside an opener, a page left alone,
+/// one with a header and one of a file PDFium refuses are read, by a
+/// caller that waits and one that doesn't, and every page searched. A page
+/// asked for while a search is under way is read before the search ends.
+#[test]
+fn text_opens_no_engine_and_waits_for_none() {
+    use std::sync::mpsc;
+    let mut d = opened(file(2000, XrefKind::Table), "a.pdf", None);
+    let [p0, p1] = [0, 1].map(|i| d.page(i).unwrap());
+    let header = fx::set_header(fx::header("Draft"), Some(&[p1]));
+    d.commit_ops(vec![header], "Header").unwrap();
+    let views = views();
+    let screen = ViewInputs::screen();
+    let (entered, at) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let open = move || {
+        entered.send(()).unwrap();
+        held.lock().unwrap().recv().unwrap();
+        Err(anyhow::anyhow!("never opened"))
+    };
+    let busy = views.pool().render(Req {
+        target: Target {
+            engine: EngineKey::Base(d.primary().id()),
+            open: Opener::base(open, || true),
+            budget: Budget::Screen,
+        },
+        page: PageIndex(0),
+        size: d.primary().page_size(0),
+        job: Job::Page {
+            width: 40,
+            rotation: Rotation::R0,
+        },
+        draw: Draw::ALL,
+        format: PixelFormat::Rgba,
+        priority: 0,
+        fallback: None,
+    });
+    at.recv().unwrap();
+
+    let text = Text::new(views.realizer().clone());
+    let st = d.state().clone();
+    assert_eq!(words(&read(&text, &d, p0, &screen)), ["page", "0"]);
+    let headed = block_on(text.chars(&st, p1, &screen)).unwrap().unwrap();
+    assert_eq!(sorted(&headed), ["1", "Draft", "page"]);
+    let refused = opened(
+        revision_cut_out(file(1, XrefKind::Table)),
+        "refused.pdf",
+        None,
+    );
+    let alone = refused.page(0).unwrap();
+    assert_eq!(words(&read(&text, &refused, alone, &screen)), ["page", "0"]);
+    // Each search's first pages are told before the page is asked for. One
+    // may still end first where this thread isn't run for as long, so it's
+    // tried again; were pages to wait for searches, none would do.
+    let mut between = false;
+    for page in 1900..1920 {
+        let mut search = text.search(&st, literal("page"), &screen);
+        let mut hits = 0;
+        let mut count = |found: Found| match found {
+            Found::Hits { hits: on, .. } => {
+                hits += on.len();
+                false
+            }
+            Found::Scanned(_) => false,
+            Found::Done => true,
+        };
+        assert!(!count(block_on(search.next()).unwrap()));
+        let asked = d.page(page).unwrap();
+        let read = block_on(text.chars(&st, asked, &screen)).unwrap();
+        assert_eq!(words(&read.unwrap()), ["page", &page.to_string()]);
+        let mut done = false;
+        while let Ok(found) = search.try_recv() {
+            done |= count(found);
+        }
+        between |= !done;
+        while !done {
+            done = count(block_on(search.next()).unwrap());
+        }
+        assert_eq!(hits, 2000);
+        if between {
+            break;
+        }
+    }
+    assert!(between, "a page asked for waited for every search to end");
+
+    release.send(()).unwrap();
+    assert!(block_on(busy).unwrap().is_err());
+    assert_eq!(views.pool().opened(), 0);
+    assert!(!refused.primary().base_refused());
+}
+
+/// A page that doesn't read fails alone: its contents are behind a chain
+/// of references past the reader's cap, so reading it is an error, waited
+/// for or not, and a search passes over it and finds the pages beside it.
+#[test]
+fn a_page_that_doesn_t_read_fails_alone() {
+    let mut pdf = Pdf::load_mem(&file(3, XrefKind::Table)).unwrap();
+    let page = pdf.page_iter().nth(1).unwrap();
+    let contents = pdf.get_dictionary(page).unwrap().get(b"Contents");
+    let mut chain = contents.unwrap().clone();
+    for _ in 0..=sheaf_doc::source::Limits::DEFAULT.reader.max_depth {
+        chain = pdf.add_object(chain).into();
+    }
+    pdf.get_dictionary_mut(page).unwrap().set("Contents", chain);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    let d = opened(bytes, "chain.pdf", None);
+    let (st, screen) = (d.state(), ViewInputs::screen());
+    let p1 = d.page(1).unwrap();
+    let text = Text::new(Arc::new(Realizer::new()));
+    let o = TextOpts {
+        inputs: screen.clone(),
+    };
+    assert!(TextService::chars(&text, &d.snapshot(), p1, &o).is_err());
+    assert!(block_on(text.chars(st, p1, &screen)).unwrap().is_err());
+    let told: Vec<Found> = block_on(text.search(st, literal("page"), &screen).collect());
+    let hit: Vec<usize> = (told.iter())
+        .filter_map(|found| match found {
+            Found::Hits { position, .. } => Some(*position),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hit, [0, 2]);
+    assert!(matches!(told[..], [.., Found::Scanned(3), Found::Done]));
+}
+
+/// A text's thread ends once its last clone is dropped, and lets go of what
+/// it holds, a search no one waits for any more with it; but a search
+/// someone still reads is finished first.
+#[test]
+fn a_text_s_thread_ends_with_it() {
+    let d = opened(file(300, XrefKind::Table), "a.pdf", None);
+    let (st, screen) = (d.state().clone(), ViewInputs::screen());
+    // The thread holds the realizer for as long as it runs.
+    let gone = |realizer: &std::sync::Weak<Realizer>| {
+        let since = std::time::Instant::now();
+        while realizer.strong_count() > 0 {
+            assert!(since.elapsed().as_secs() < 30, "the thread runs on");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let realizer = Arc::new(Realizer::new());
+    let weak = Arc::downgrade(&realizer);
+    let text = Text::new(realizer);
+    let clone = text.clone();
+    let p0 = d.page(0).unwrap();
+    block_on(text.chars(&st, p0, &screen)).unwrap().unwrap();
+    let mut left = text.search(&st, literal("page"), &screen);
+    block_on(left.next()).unwrap();
+    drop(text);
+    let kept = clone.search(&st, literal("page 299"), &screen);
+    drop((left, clone));
+    let told: Vec<Found> = block_on(kept.collect());
+    assert!(matches!(told.last(), Some(Found::Done)), "{told:?}");
+    let hit = |found: &Found| matches!(found, Found::Hits { position: 299, .. });
+    assert_eq!(told.iter().filter(|found| hit(found)).count(), 1);
+    gone(&weak);
+
+    let realizer = Arc::new(Realizer::new());
+    let weak = Arc::downgrade(&realizer);
+    let text = Text::new(realizer);
+    let mut left = text.search(&st, literal("page"), &screen);
+    block_on(left.next()).unwrap();
+    drop((left, text));
+    gone(&weak);
+}
+
+/// A page's text is what its content draws, whichever layers the inputs
+/// turn off: PDFium's.
+#[test]
+fn a_hidden_layer_s_text_is_read() {
+    use sheaf_doc::layers::LayerId;
+    use sheaf_doc::pdf::literal as string;
+    let mut pdf = Pdf::with_version("1.7");
+    let root = pdf.new_object_id();
+    let ids = ["Shown", "Hidden"].map(|name| {
+        let layer = dictionary! { "Type" => Object::name("OCG"), "Name" => string(name) };
+        pdf.add_object(layer)
+    });
+    let content = b"/OC /L0 BDC BT /F1 18 Tf 72 500 Td (shown) Tj ET EMC \
+                    /OC /L1 BDC BT /F1 18 Tf 72 400 Td (hidden) Tj ET EMC";
+    let content = pdf.add_object(Stream::new(dictionary! {}, content.to_vec()));
+    let font = dictionary! {
+        "Type" => Object::name("Font"), "Subtype" => Object::name("Type1"),
+        "BaseFont" => Object::name("Helvetica"),
+    };
+    let page = pdf.add_object(dictionary! {
+        "Type" => Object::name("Page"), "Parent" => root, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! {
+            "Font" => dictionary! { "F1" => font },
+            "Properties" => dictionary! { "L0" => ids[0], "L1" => ids[1] },
+        },
+    });
+    pdf.objects.insert(
+        root,
+        Object::from(dictionary! {
+            "Type" => Object::name("Pages"), "Kids" => vec![page.into()], "Count" => 1,
+        }),
+    );
+    let props = dictionary! {
+        "OCGs" => ids.map(Object::from).to_vec(), "D" => dictionary! {},
+    };
+    let catalog = pdf.add_object(dictionary! {
+        "Type" => Object::name("Catalog"), "Pages" => root, "OCProperties" => props,
+    });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    let mut d = opened(bytes, "layers.pdf", None);
+    let p0 = d.page(0).unwrap();
+    let off = OcgOverride {
+        off: [(d.primary().id(), [LayerId::new(ids[1])].into())].into(),
+    };
+    let inputs = ViewInputs {
+        ocg_off: Some(Arc::new(off)),
+        ..ViewInputs::screen()
+    };
+    let realizer = Arc::new(Realizer::new());
+    let text = Text::new(realizer.clone());
+    for want in [vec!["shown", "hidden"], vec!["shown", "hidden", "Draft"]] {
+        let view = realizer.view(d.state(), p0, &inputs).unwrap();
+        let on_group = matches!(view.engine, EngineKey::Group(..));
+        assert_eq!(on_group, want.len() == 3, "{:?}", view.engine);
+        let r = realizer.open(d.state(), view.engine, &inputs).unwrap();
+        let theirs = pdfium_s(&r.segments.concat(), view.index);
+        let ours = read(&text, &d, p0, &inputs);
+        assert_eq!(words(&ours), want);
+        assert_eq!(differ_but_heights(&ours, &theirs, &[]), None);
+        let header = fx::set_header(fx::header("Draft"), None);
+        d.commit_ops(vec![header], "Header").unwrap();
+    }
+}
+
 /// A plugin's text is each page as the file will draw it (§14.3): under
 /// its inputs, a page with recognized text not yet saved and one with a
 /// header not yet saved have those words beside their own, read from
-/// their groups, and every page reads as the saved file's does. A source
-/// PDFium refuses has a plugin's text too, from its groups, a page asked
-/// of before the refusal is known among them.
+/// their deltas, and every page reads as the saved file's does. A source
+/// PDFium refuses has a plugin's text too.
 #[test]
 fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
     let mut d = opened(file(3, XrefKind::Table), "a.pdf", None);
@@ -510,7 +948,7 @@ fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
     ops.push(fx::set_header(fx::header("Draft"), Some(&[p1])));
     d.commit_ops(ops, "OCR").unwrap();
     let views = views();
-    let text = Text::new(views.clone(), Budget::Background);
+    let text = Text::new(views.realizer().clone());
     let plugin = ViewInputs::plugin_text();
     for page in [p0, p1] {
         let view = views.view(d.state(), page, &plugin).unwrap();
@@ -522,9 +960,16 @@ fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
     assert_eq!(sorted(&headed), ["1", "Draft", "page"]);
     assert_eq!(words(&read(&text, &d, p2, &plugin)), ["page", "2"]);
     let saved = sheaf_doc::save::rewrite(&d).unwrap();
+    // The recognized words are in the font sheaf embeds for them, which
+    // gives its heights: their boxes are PDFium's on every side.
+    let given: [&[&str]; 3] = [&["Total", "42"], &[], &[]];
     for (at, page) in [p0, p1, p2].into_iter().enumerate() {
         let ours = read(&text, &d, page, &plugin);
-        assert_eq!(differ(&ours, &pdfium_s(&saved, at as u32)), None, "{at}");
+        assert_eq!(
+            differ_but_heights(&ours, &pdfium_s(&saved, at as u32), given[at]),
+            None,
+            "{at}"
+        );
     }
 
     let mut d = opened(
@@ -535,10 +980,8 @@ fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
     let [p0, p1] = [0, 1].map(|i| d.page(i).unwrap());
     let header = fx::set_header(fx::header("Draft"), Some(&[p1]));
     d.commit_ops(vec![header], "Header").unwrap();
-    let text = Text::new(views, Budget::Background);
-    assert!(!d.primary().base_refused());
+    let text = Text::new(views.realizer().clone());
     assert_eq!(words(&read(&text, &d, p0, &plugin)), ["page", "0"]);
-    assert!(d.primary().base_refused());
     let headed = read(&text, &d, p1, &plugin);
     assert_eq!(sorted(&headed), ["1", "Draft", "page"]);
 }
@@ -551,8 +994,6 @@ fn plugin_text_reads_the_page_as_the_file_will_draw_it() {
 #[test]
 fn plugin_text_leaves_field_values_out() {
     use sheaf_doc::forms::fixture::{Form, row};
-    use sheaf_image::raster::PixelFormat;
-    use sheaf_render::Job;
     let mut form = Form::new(2);
     let at = row(5);
     for page in 0..2 {
@@ -564,7 +1005,7 @@ fn plugin_text_leaves_field_values_out() {
     let header = fx::set_header(fx::header("Draft"), Some(&[p1]));
     d.commit_ops(vec![header], "Header").unwrap();
     let views = views();
-    let text = Text::new(views.clone(), Budget::Background);
+    let text = Text::new(views.realizer().clone());
     let plugin = ViewInputs::plugin_text();
     let engine = |page| views.view(d.state(), page, &plugin).unwrap().engine;
     assert!(matches!(engine(p0), EngineKey::Base(_)));
@@ -574,7 +1015,7 @@ fn plugin_text_leaves_field_values_out() {
         sorted(&read(&text, &d, p1, &plugin)),
         ["2", "Draft", "Page"]
     );
-    // PDFium never reads a widget's appearance as text, so the page drawn
+    // A widget's appearance is no text of its page's, so the page drawn
     // with its widgets, as a plugin's render draws it, reads the same.
     for page in [p0, p1] {
         let drawn = read(&text, &d, page, &ViewInputs::plugin());
@@ -615,8 +1056,6 @@ fn pdfium_draws_and_reads_a_page_in_the_fallback_font() {
     use sheaf_doc::content::fixture::{
         FALLBACK_TEXT, fallback_page, subsets_hold, whole_fallback_page,
     };
-    use sheaf_image::raster::PixelFormat;
-    use sheaf_render::Job;
     let render = |bytes: &[u8]| {
         let engine = PdfiumEngine::open_bytes(bytes.into(), None).unwrap();
         let job = Job::Page {
@@ -666,9 +1105,12 @@ sheaf_doc::both_ways!(
 /// Recognized text sheaf saved over a page whose own content leaves a `q`
 /// open, moved by a `cm` (`text_layer::fixture::block_page`), with a
 /// header set over it: each word of the text and of the page's own is
-/// where PDFium found it before, within 1/16 pt, as the screen reads the
-/// page before it's saved and as PDFium reads it saved `how`, with the
-/// header's word beside them.
+/// where it was before, within 1/16 pt, as the screen reads the page before
+/// it's saved, set beside what it read without the header, and as PDFium
+/// reads it saved `how`, with the header's word beside them. The screen's
+/// boxes are PDFium's too: the recognized words' on every side, their font
+/// giving its heights, and the page's own, in a Helvetica that doesn't,
+/// along the line and within PDFium's across ([`guessed`]), not as tall.
 fn block_in_place(how: How) {
     let mut bytes = Vec::new();
     saved::block_page().save_to(&mut bytes).unwrap();
@@ -677,17 +1119,32 @@ fn block_in_place(how: How) {
             .map(|(word, _, at)| (word, at))
             .collect()
     };
-    let was = boxes(&pdfium_s(&bytes, 0));
-    let said: Vec<&str> = was.iter().map(|(w, _)| w.as_str()).collect();
-    assert_eq!(said, ["Body", "text", "Saved", "words"]);
+    let was_saved = boxes(&pdfium_s(&bytes, 0));
     let mut d = opened(bytes, "block.pdf", None);
     let p0 = d.page(0).unwrap();
+    let text = Text::new(Arc::new(Realizer::new()));
+    let was_shown = boxes(&read(&text, &d, p0, &ViewInputs::screen()));
+    for was in [&was_saved, &was_shown] {
+        let said: Vec<&str> = was.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(said, ["Body", "text", "Saved", "words"]);
+    }
+    for ((word, ours), (_, theirs)) in was_shown.iter().zip(&was_saved) {
+        let recognized = ["Saved", "words"].contains(&word.as_str());
+        let held = if recognized {
+            near(*ours, *theirs)
+        } else {
+            guessed(Rotation::R0, *ours, *theirs) && !near(*ours, *theirs)
+        };
+        assert!(held, "{word} at {ours:?}, PDFium's {theirs:?}");
+    }
     let header = fx::set_header(fx::header("Draft"), None);
     d.commit_ops(vec![header], "Header").unwrap();
-    let text = Text::new(views(), Budget::Screen);
     let screen = boxes(&read(&text, &d, p0, &ViewInputs::screen()));
     let saved = boxes(&pdfium_s(&written(&d, how), 0));
-    for (read, now) in [("the screen", screen), ("saved", saved)] {
+    for (read, was, now) in [
+        ("the screen", was_shown, screen),
+        ("saved", was_saved, saved),
+    ] {
         for (word, at) in &was {
             let found = now.iter().find(|(w, _)| w == word);
             let (_, now_at) = found.unwrap_or_else(|| panic!("{how:?}, {read}: no {word}"));
@@ -711,9 +1168,11 @@ fn moved(geom: &Geom) -> bool {
 /// How many characters with boxes a corpus file's duplicated pages have,
 /// each of its pages whose frame is more than the plain one duplicated,
 /// and where a duplicate's characters, read from its group's realization,
-/// differ from its source page's as PDFium reads the file, or why the
-/// file couldn't be made ready and duplicated. None for a file sheaf's
-/// store doesn't open, or PDFium refuses.
+/// differ from its source page's: as PDFium reads the two, and as the
+/// document's text does; or why the file couldn't be made ready and
+/// duplicated. (How the family's reading of a page differs from PDFium's
+/// is tier-text's to hold.) None for a file sheaf's store doesn't open, or
+/// PDFium refuses.
 fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>)> {
     let path = corpus.path(entry);
     let bytes: Arc<[u8]> = std::fs::read(&path).ok()?.into();
@@ -729,7 +1188,7 @@ fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>
     }
     let engine = PdfiumEngine::open_bytes(bytes, None).ok()?;
     let name = entry.path.as_str();
-    let mut d = match ready(store, primary, name) {
+    let mut d = match ready(store, primary.clone(), name) {
         Ok(d) => d,
         Err(e) => return Some((0, vec![format!("opening: {e:#}")])),
     };
@@ -740,29 +1199,60 @@ fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>
     if let Err(e) = d.commit_ops(vec![fx::duplicate(&pages)], "Duplicate") {
         return Some((0, vec![format!("duplicating: {e}")]));
     }
-    let text = Text::new(views(), Budget::Background);
+    let realizer = Arc::new(Realizer::new());
+    let text = Text::new(realizer.clone());
     let (snap, o) = (
         d.snapshot(),
         TextOpts {
             inputs: ViewInputs::screen(),
         },
     );
+    // A page's characters as PDFium reads them, as they're boxed.
+    let pdfium = |engine: &PdfiumEngine, index| -> anyhow::Result<PageChars> {
+        let chars = engine.page_chars(PageIndex(index))?;
+        let chars = chars.into_iter().map(|c| (c.ch, c.rect, c.angle));
+        Ok(PageChars::from_engine(chars))
+    };
+    let mut group: Option<(EngineKey, PdfiumEngine)> = None;
+    let mut realized = |copy| -> anyhow::Result<PageChars> {
+        let view = realizer.view(&snap.state, copy, &o.inputs)?;
+        if group.as_ref().is_none_or(|(key, _)| *key != view.engine) {
+            let r = realizer.open(&snap.state, view.engine, &o.inputs)?;
+            let engine = PdfiumEngine::open_segments(r.segments, r.password.as_deref())?;
+            group = Some((view.engine, engine));
+        }
+        let (_, engine) = group.as_ref().expect("opened");
+        pdfium(engine, view.index)
+    };
     let (mut chars, mut differ_at) = (0, Vec::new());
     let copies = (snap.state.pages()).filter(|(_, def, _)| def.copy > 0);
     for (copy, def, _) in copies {
         let index = def.base.index;
-        let Ok(theirs) = engine.page_chars(PageIndex(index)) else {
+        let Ok(theirs) = pdfium(&engine, index) else {
             continue;
         };
-        let theirs = PageChars::from_engine(theirs.into_iter().map(|c| (c.ch, c.rect, c.angle)));
-        match TextService::chars(&text, &snap, copy, &o) {
-            Ok(ours) => {
-                chars += ours.glyphs.iter().filter(|g| g.rect.is_some()).count();
-                if let Some(how) = differ(&ours, &theirs) {
-                    differ_at.push(format!("page {index}: {how}"));
+        let ours = TextService::chars(&text, &snap, copy, &o);
+        let source = (primary.text_page(index)).map(|t| PageChars::from_text_page(&t));
+        let compared: [(&str, anyhow::Result<PageChars>, anyhow::Result<PageChars>); 2] = [
+            ("PDFium", realized(copy), Ok(theirs)),
+            (
+                "the text",
+                ours.map(|c| (*c).clone()),
+                source.map_err(Into::into),
+            ),
+        ];
+        for (by, copied, of) in compared {
+            match copied.and_then(|copied| Ok((copied, of?))) {
+                Ok((copied, of)) => {
+                    if by == "PDFium" {
+                        chars += copied.glyphs.iter().filter(|g| g.rect.is_some()).count();
+                    }
+                    if let Some(how) = differ(&copied, &of) {
+                        differ_at.push(format!("page {index}, {by}: {how}"));
+                    }
                 }
+                Err(e) => differ_at.push(format!("page {index}, {by}: {e:#}")),
             }
-            Err(e) => differ_at.push(format!("page {index}: {e:#}")),
         }
     }
     Some((chars, differ_at))
@@ -774,7 +1264,8 @@ fn realized_glyphs(corpus: &Corpus, entry: &Entry) -> Option<(usize, Vec<String>
 const REALIZED_GLYPHS: (usize, usize) = (4392, 780_238);
 
 /// A duplicate's characters, read from its group's realization, are its
-/// source page's as PDFium reads the file, within 1/16 pt: on every
+/// source page's, within 1/16 pt, PDFium reading both, and so are they as
+/// the document's text reads them: on every
 /// corpus page whose frame is more than the plain one (slice 14's check
 /// that the realization keeps PageSpace, beside sheaf-render's that the
 /// engine's boxes are PDFium's).

@@ -373,10 +373,12 @@ pub struct Widget {
     /// and `Off`.
     pub states: Vec<String>,
     /// The name of its normal appearance's on state: of the names of
-    /// `/AP /N`'s states that are streams, not empty and not `Off`, the
-    /// least by its bytes, as the family reads one under PDFium's rules.
+    /// `/AP /N`'s states, not empty and not `Off`, the least by its bytes,
+    /// whatever it holds, as the family reads one under PDFium's rules.
     /// None where `/N` is a stream, or none.
     pub on_state: Option<String>,
+    /// That state's value is a stream: the file draws it.
+    pub on_drawn: bool,
     /// It has a normal appearance: a stream, or states.
     pub has_appearance: bool,
     /// `/H` is `/P` (push) or `/T` (toggle), a name or, as PDFium reads

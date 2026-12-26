@@ -1119,6 +1119,36 @@ const RETIRED_PDF_LINT: &[(&str, u8)] = &[
 /// sheaf defined: the crate family's types are used again under the same
 /// names, through `content`.
 const RETIRED_M18: &[(&str, u8)] = &[
+    // A page's text is read from the document's objects
+    // (`Realizer::page_text`, by sheaf-ops' `Text`), on its caller's
+    // thread or the text's own: the pool runs nothing on an engine's page
+    // but renders, and walks no document.
+    ("pool::EnginePool::query", 27),
+    ("pool::EnginePool::walk", 27),
+    ("pool::Walked", 27),
+    // A document's kind of form is read from its catalog as its source
+    // opens (`Source::form_kind`, the family's `FormKind`): the pool only
+    // opens the engine that was asked it (`EnginePool::open`), for the view
+    // to say when it doesn't open (`DocView::open_base_engine`).
+    ("FormType", 27),
+    ("pool::EnginePool::form_type", 27),
+    ("form_bar::Forms::form_type", 27),
+    ("docview::DocView::ask_form_type", 27),
+    // A whole page is sized by sheaf's own reading of it (`Req::size`,
+    // `sheaf_render::sized` of it), not by asking PDFium; and an export
+    // reads its print file itself (`read_printed`), for its pages' text and
+    // sizes, with PDFium opened for their pictures alone (`Pictures`). What
+    // mended PDFium's text went with it.
+    ("pdfium::PdfiumEngine::sized", 27),
+    ("export::flattened", 27),
+    ("export::render_at", 27),
+    ("export::page_text", 27),
+    // No page's text is read on an engine, so nothing but `Views::draw`
+    // finds the engine a page is drawn from; and the guard a panic is kept
+    // by is `sheaf_util::guarded`, the pool's worker's and the text
+    // thread's alike.
+    ("views::Views::locate", 27),
+    ("pool::guarded", 27),
     // Resources by what they are are pdf-content-streams' (`Res`, made by
     // its constructors and read by `id()` and `body()`; `ResBody`;
     // `ResId`), re-exported by `content`: sheaf has no module of its own
@@ -1319,6 +1349,24 @@ const LEDGERS: &[(&[(&str, u8)], &str)] = &[
 /// Last segments only a path matches: names the new design uses again
 /// (§17), and words common enough to name other things.
 const QUALIFIED_ONLY: &[&str] = &[
+    // What Find and the command palette look for, and the walks over an
+    // object, a page tree or bookmarks: not the engine pool's (M18 slice
+    // 27).
+    "query",
+    "walk",
+    // What PDFium says a document's form is, which tests hold the
+    // family's kind to: `PdfiumEngine`'s, not the pool's (M18 slice 27).
+    "form_type",
+    // The size in pixels of a page of a size in points
+    // (`sheaf_render::sized`), Export Flattened (`Export::flattened`) and
+    // what else is, and the stamp tests' `render_at`: not what asked an
+    // engine or an export's (M18 slice 27). (`page_text` is below.)
+    "sized",
+    "flattened",
+    "render_at",
+    // sheaf-util's guard, which the pool's worker and the text thread
+    // keep a panic by: not the pool's own (M18 slice 27).
+    "guarded",
     // pdf-content-streams' resources and categories, which `content`
     // re-exports: not the ones sheaf defined (M18 slice 19).
     "Res",

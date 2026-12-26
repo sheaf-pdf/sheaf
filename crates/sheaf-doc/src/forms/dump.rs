@@ -21,7 +21,7 @@
 //! button's `caption`, `rc`, `ac` and `pressed`), each text by its length
 //! and checksum, then its frame's, as a text widget's (its `/DA` a push
 //! button's at 12 points where it has none at all); and for a toggle
-//! whether its file's normal appearance has an on state (`file_on`), which
+//! whether its file's normal appearance draws an on state (`file_on`), which
 //! is when sheaf makes none for it. **The family's** is its read layer's
 //! (`widget_toggle`, `widget_push`, `field_choice` and `widget_choice`,
 //! under PDFium's rules), `=` or the parts that differ and the family's
@@ -1140,7 +1140,7 @@ fn kind_line(
         }
     };
     if kind == "toggle" {
-        line.field("file_on", &u8::from(w.on_state.is_some()).to_string());
+        line.field("file_on", &u8::from(w.on_drawn).to_string());
     }
     let theirs = 'family: {
         let Some(family) = cx.family else {

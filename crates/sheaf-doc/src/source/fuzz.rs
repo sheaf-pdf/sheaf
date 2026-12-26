@@ -213,8 +213,8 @@ pub fn splice(data: &[u8]) -> usize {
 /// the fuzzer makes too, a program's reader among them. Where that reads, it's
 /// written again ([`encode`](content::interp::encode)) and the encoding
 /// drawn, which draws the same, but operators: as many events and
-/// glyphs, each where it was, to the bit. Returns how many events it
-/// drew.
+/// glyphs, each where it was, to the bit. And its text is laid out, and
+/// its characters read ([`read_text`]). Returns how many events it drew.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn interp(data: &[u8]) -> usize {
     let parts = font_parts(data);
@@ -318,10 +318,11 @@ fn interp_on(page: &content::fixture::Fixture, fonts: &content::Fonts, data: &[u
     use content::interp::{Error, GfxError, encode};
     let (first, second) = data.split_at(data.len() / 2);
     let content = Concat::new(&[first, second]);
+    let lim = &Limits::DEFAULT;
+    read_text(page, &content, fonts, lim);
     let Ok(drawn) = drawn_on(page, &content, fonts) else {
         return 0;
     };
-    let lim = &Limits::DEFAULT;
     let encoded = match encode(&page.pdf, &content, page.resources(), lim, fonts) {
         Ok(encoded) => encoded,
         // What can't be written to read back the same isn't: an operator,
@@ -336,6 +337,34 @@ fn interp_on(page: &content::fixture::Fixture, fonts: &content::Fonts, data: &[u
     let redrawn = redrawn.expect("the content written again is drawn");
     assert_eq!(drawn, redrawn, "written again, it draws otherwise");
     drawn.events
+}
+
+/// `content`'s text, drawn on `page`, laid out, and what sheaf reads of
+/// it: its characters, their text, words and boxes. Content that isn't
+/// drawn through a damaged object still has the rest of its text, so it's
+/// read whether or not it's drawn.
+#[cfg(any(test, feature = "fixtures"))]
+fn read_text(
+    page: &content::fixture::Fixture,
+    content: &Concat,
+    fonts: &content::Fonts,
+    lim: &Limits,
+) {
+    let (upright, resources) = (crate::Rotation::R0, page.resources());
+    let Ok(text) = content::laid_out(&page.pdf, content, resources, upright, lim, fonts) else {
+        return;
+    };
+    let chars = crate::PageChars::from_text_page(&text);
+    let all = chars.len();
+    let drawn = |c: char| !c.is_whitespace();
+    let words = chars.words().into_iter().map(|(word, ..)| word);
+    assert_eq!(
+        words.collect::<String>().chars().count(),
+        chars.text(0, all).chars().filter(|&c| drawn(c)).count(),
+        "its words are its text's"
+    );
+    let boxed = chars.glyphs.iter().any(|g| g.rect.is_some());
+    assert_eq!(chars.rects(0, all).is_empty(), !boxed);
 }
 
 #[cfg(any(test, feature = "fixtures"))]

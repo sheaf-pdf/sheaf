@@ -114,13 +114,15 @@ pub(super) fn depth(pdf: &Pdf, page: ObjectId) -> (i32, Balance) {
         }
         deepest = deepest.max(now);
     }
-    let balance = crate::content::balance(
+    let mut balance = crate::content::balance(
         &concat,
         &none,
         crate::pdf::content::CodedEnds::default(),
         &mut budget,
     )
     .unwrap();
+    // How high it goes is `deepest`.
+    balance.max_prefix = 0;
     (deepest, balance)
 }
 

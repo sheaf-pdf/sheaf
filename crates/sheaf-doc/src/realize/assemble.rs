@@ -4,24 +4,32 @@
 //! with the source's key when it is (spike A); over a damaged base, whose
 //! cross-references were rebuilt (spike B), as a file of its own, holding
 //! what its pages reach of the source, unencrypted; and a source's view
-//! patch, its catalog with the layers the view turns off.
+//! patch, its catalog with the layers the view turns off. A page's delta
+//! alone is also read as objects, before it's bytes, for the page's text
+//! ([`PageObjects`]).
 //!
 //! What a page's emission writes at the source's own number as the source
 //! has it ([`SymObject::Raw`]) the base has: the section doesn't write it.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Deref;
+use std::sync::Arc;
 
-use crate::pdf::{Dictionary, Object, ObjectId, Stream, StreamExt, Value, XrefKind};
+use crate::pdf::{
+    Dictionary, Error, LazyPdf, Object, ObjectId, Stream, StreamExt, Value, XrefKind,
+};
 use anyhow::{Context as _, Result, bail};
 use in_progress::NoProgress;
 
 use super::alloc::Numbers;
+use crate::content::ReadObjects;
 use crate::layers::{LayerId, ocg_patch};
 use crate::materialize::ObjKey;
 use crate::materialize::emit::{Emission, PdfVersion, SymObject, Syms};
 use crate::model::PageId;
 use crate::serialize::{append, full};
+use crate::source::Limits;
 use crate::store::Src;
 
 /// What an emission puts in a section: its objects by key, its
@@ -299,6 +307,102 @@ fn numbered(
         }
     }
     Ok(out)
+}
+
+/// A page's delta, numbered, over its source: an object the delta writes
+/// is the delta's, and any other the source's. What a section of the delta
+/// over the source's bytes would read as.
+///
+/// Its numbers are the delta's own: a section of a whole group may write
+/// one of these objects at another, where two pages claim one of the
+/// source's. So nothing kept by an object's number may be shared with
+/// another page's delta, a font least of all.
+pub(crate) struct PageObjects<'s> {
+    source: &'s LazyPdf,
+    written: BTreeMap<ObjectId, Arc<Object>>,
+    /// Where the delta writes each key it does.
+    at: BTreeMap<ObjKey, ObjectId>,
+}
+
+impl<'s> PageObjects<'s> {
+    /// `part`, a page's delta, numbered as [`numbered`] numbers a group's
+    /// parts, over `src`.
+    pub(crate) fn of(src: &'s Src, part: &Part, numbers: &mut Numbers) -> Result<PageObjects<'s>> {
+        let (mut written, mut at) = (BTreeMap::new(), BTreeMap::new());
+        for (id, (key, object)) in numbered(src, &[part], numbers)? {
+            at.insert(key, id);
+            written.insert(id, Arc::new(object));
+        }
+        Ok(PageObjects {
+            source: src.pdf(),
+            written,
+            at,
+        })
+    }
+
+    /// Page `page`'s dictionary as the delta writes it; None where it's
+    /// the source's own.
+    pub(crate) fn written(&self, page: PageId) -> Option<&Object> {
+        let at = self.at.get(&ObjKey::Page(page))?;
+        self.written.get(at).map(|page| &**page)
+    }
+
+    /// The object a chain of references from `id` ends at, each link the
+    /// delta's (as `written` lends it) or the source's (as `read` reads
+    /// it, no reference followed). A chain that comes back to an object of
+    /// its own is the file's damage, and one that's only long the cap's,
+    /// as [`LazyPdf::peek`] tells them.
+    fn followed<'a, T: Deref<Target = Object>>(
+        &'a self,
+        mut id: ObjectId,
+        written: impl Fn(&'a Arc<Object>) -> T,
+        read: impl Fn(&'a LazyPdf, ObjectId) -> crate::pdf::Result<T>,
+    ) -> crate::pdf::Result<T> {
+        let mut chain = Vec::new();
+        loop {
+            let object = match self.written.get(&id) {
+                Some(object) => written(object),
+                None => read(self.source, id)?,
+            };
+            let Some(next) = object.as_reference() else {
+                return Ok(object);
+            };
+            chain.push(id);
+            if chain.contains(&next) {
+                return Err(Error::ReferenceCycle(next));
+            }
+            if chain.len() > Limits::DEFAULT.reader.max_depth {
+                return Err(Error::ReferenceLimit);
+            }
+            id = next;
+        }
+    }
+}
+
+impl ReadObjects for PageObjects<'_> {
+    fn object(&self, id: ObjectId) -> crate::pdf::Result<&Object> {
+        self.followed(id, |object| &**object, |source, id| source.get(id))
+    }
+
+    fn read<R>(&self, id: ObjectId, read: impl FnOnce(&Object) -> R) -> crate::pdf::Result<R> {
+        let object = self.followed(id, Arc::clone, |source, id| source.object_unkept(id))?;
+        Ok(read(&object))
+    }
+
+    fn peek(&self, id: ObjectId) -> crate::pdf::Result<Option<Cow<'_, Object>>> {
+        let found = self.followed(
+            id,
+            |object| Cow::Borrowed(&**object),
+            // Nothing there is an error here, to end the chain, and none
+            // again below.
+            |source, id| source.peek_one(id)?.ok_or(Error::ObjectNotFound(id)),
+        );
+        match found {
+            Ok(object) => Ok(Some(object)),
+            Err(Error::ObjectNotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// `obj` with each placeholder of `syms` the number `number` gives its

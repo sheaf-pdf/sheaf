@@ -1,15 +1,17 @@
 //! Windows printing through GDI. The printer's driver settings (paper,
 //! orientation, copies, duplex) go in its DEVMODE; each page of the
-//! print PDF, opened from memory, is rasterized by PDFium at the device's
-//! resolution, in bands, and blitted where [`crate::place`] puts it.
+//! print PDF, opened from memory, is placed by the size sheaf reads of it
+//! ([`crate::place`]), rasterized by PDFium at the device's resolution, in
+//! bands, and blitted there.
 
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use sheaf_doc::export::read_printed;
 use sheaf_edit::Rotation;
 use sheaf_image::raster::PixelFormat;
-use sheaf_render::PageIndex;
-use sheaf_render::{Job, pdfium::PdfiumEngine};
+use sheaf_render::pdfium::Pictures;
+use sheaf_render::{Draw, Job};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODE_COLLATE, DEVMODE_DUPLEX, DEVMODEW,
     DIB_RGB_COLORS, DM_COLLATE, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
@@ -213,9 +215,8 @@ fn devmode(name: &str) -> Option<DevMode> {
 }
 
 pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
-    let engine = PdfiumEngine::open_bytes(pdf, None)?;
-    let pages = engine.page_count();
-    if pages == 0 {
+    let pages = Pictures::of(read_printed(pdf).context("reading the print file")?)?;
+    if pages.page_count() == 0 {
         bail!("nothing to print");
     }
     let mut dm = devmode(&job.printer).context("the printer's settings can't be read")?;
@@ -277,14 +278,15 @@ pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
     if hdc.is_invalid() {
         bail!("couldn't open the printer {}", job.printer);
     }
-    let result = print_pages(hdc, &engine, pages, job);
+    let result = print_pages(hdc, &pages, job);
     unsafe {
         let _ = DeleteDC(hdc);
     }
     result.map(|n| format!("{n} page{} sent", if n == 1 { "" } else { "s" }))
 }
 
-fn print_pages(hdc: HDC, engine: &PdfiumEngine, pages: u32, job: &JobSettings) -> Result<u32> {
+/// Every page of the print file `pages` draws, to `hdc`.
+fn print_pages(hdc: HDC, pages: &Pictures, job: &JobSettings) -> Result<u32> {
     let title = wide(&job.title);
     let doc = DOCINFOW {
         cbSize: std::mem::size_of::<DOCINFOW>() as i32,
@@ -299,8 +301,8 @@ fn print_pages(hdc: HDC, engine: &PdfiumEngine, pages: u32, job: &JobSettings) -
     let (phys_w, phys_h) = (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT));
     let (off_x, off_y) = (caps(PHYSICALOFFSETX), caps(PHYSICALOFFSETY));
     let mut done = 0;
-    for i in 0..pages {
-        let size = engine.page_size(PageIndex(i))?;
+    for i in 0..pages.page_count() {
+        let size = pages.page_size(i);
         // The driver turned the sheet (or not); place on the sheet it gave us.
         let sheet = Paper {
             width: phys_w / dpi_x * 72.0,
@@ -327,19 +329,16 @@ fn print_pages(hdc: HDC, engine: &PdfiumEngine, pages: u32, job: &JobSettings) -
         let mut y = 0;
         while y < dh {
             let h = BAND.min(dh - y);
-            let raster = engine.render(
-                PageIndex(i),
-                Job::Tile {
-                    page_width: dw,
-                    page_height: dh,
-                    x: 0,
-                    y,
-                    w: dw,
-                    h,
-                    rotation: Rotation::R0,
-                },
-                PixelFormat::Bgra,
-            )?;
+            let band = Job::Tile {
+                page_width: dw,
+                page_height: dh,
+                x: 0,
+                y,
+                w: dw,
+                h,
+                rotation: Rotation::R0,
+            };
+            let raster = pages.draw(i, band, PixelFormat::Bgra, Draw::ALL)?;
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

@@ -39,11 +39,12 @@ use sheaf_doc::pdf::{
     Dictionary, Document as Pdf, LazyPdf, Object, ObjectId, Stream, StreamExt, Value as PdfValue,
     XrefKind, dictionary, literal,
 };
+use sheaf_doc::realize::{Realizer, ViewInputs};
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::tx::fixture as fx;
 use sheaf_doc::{
-    Actor, Annot, AnnotId, AnnotKind, Box2, CommitOpts, Document, FixedCount, PageId, Pt, Src,
-    Stale, Store,
+    Actor, Annot, AnnotId, AnnotKind, Box2, CommitOpts, DocState, Document, FixedCount, PageId, Pt,
+    Src, Stale, Store,
 };
 use sheaf_edit::{BatesSpec, HeaderFooterSpec, Margins, Rotation};
 use sheaf_image::raster::{PixelFormat, Raster};
@@ -704,6 +705,49 @@ pub fn file(n: usize, kind: XrefKind) -> Vec<u8> {
 /// A document's views, drawn by a pool of the test's own.
 pub fn views() -> Views {
     Views::start().unwrap()
+}
+
+/// How page `page` of `st`'s text under `inputs` differs between what it's
+/// read from, its delta's objects ([`Realizer::page_text`], and
+/// [`delta_text`](Realizer::delta_text) should the page be untouched), and
+/// the bytes of what `realizer` draws it from, opened with sheaf's own
+/// reader: in anything the family says of a character, to the bit. The
+/// family reads both, so no engine hides a difference. None where there's
+/// none, with how many characters it has.
+pub fn read_apart(
+    realizer: &Realizer,
+    st: &DocState,
+    page: PageId,
+    inputs: &ViewInputs,
+) -> anyhow::Result<(usize, Option<String>)> {
+    let view = realizer.view(st, page, inputs)?;
+    let r = realizer.open(st, view.engine, inputs)?;
+    let kind = BlobKind::file(Path::new("realized.pdf"), r.password.as_deref());
+    let realized = Store::new()
+        .open(r.segments.concat().into(), kind)
+        .context("opening the realization")?;
+    let theirs = realized
+        .text_page(view.index)
+        .context("reading the realization")?;
+    let ours = realizer.page_text(st, page, inputs)?;
+    let delta = realizer.delta_text(st, page, inputs)?;
+    for (what, ours) in [("as the product reads it", &ours), ("its delta", &delta)] {
+        if *ours == theirs {
+            continue;
+        }
+        let (a, b) = (ours.chars(), theirs.chars());
+        let at = (a.iter().zip(b)).position(|(a, b)| a != b);
+        let at = at.unwrap_or(a.len().min(b.len()));
+        let how = format!(
+            "{what}, {} characters, realized {}; from character {at}, {:?}, realized {:?}",
+            a.len(),
+            b.len(),
+            a.get(at),
+            b.get(at)
+        );
+        return Ok((theirs.chars().len(), Some(how)));
+    }
+    Ok((theirs.chars().len(), None))
 }
 
 /// Reads no words, as fast as it's given pages.

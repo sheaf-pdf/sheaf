@@ -5,13 +5,13 @@
 //! file is a typed error, never a panic, a hang or memory without bound.
 //!
 //! What a source says about itself is a pure function of its bytes, read
-//! once: the page table when it opens; its conformance claims, what its
-//! pages hold beside their content, its form and signatures, whether its
-//! earlier revisions hold values its form doesn't, the header and footer
-//! sheaf drew, and the watermarks and backgrounds and the streams of their
-//! blocks, when first asked; and whether PDFium
-//! refuses the bytes, once an engine has tried them. Sources come from the
-//! [`Store`](crate::store::Store), one per distinct file.
+//! once: the page table and its kind of form when it opens; its
+//! conformance claims, what its pages hold beside their content, its form
+//! and signatures, whether its earlier revisions hold values its form
+//! doesn't, the header and footer sheaf drew, and the watermarks and
+//! backgrounds and the streams of their blocks, when first asked; and
+//! whether PDFium refuses the bytes, once an engine has tried them. Sources
+//! come from the [`Store`](crate::store::Store), one per distinct file.
 
 pub(crate) mod annots;
 mod conformance;
@@ -27,6 +27,7 @@ pub(crate) mod showing;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,14 +37,17 @@ use crate::pdf::{LazyPdf, Object, ObjectId, XrefFacts};
 use in_progress::{NoProgress, Progress};
 use sheaf_edit::PageSize;
 
-use crate::content::{ContentError, DrawnForms, Marker, PageBlocks};
+use crate::content::{
+    ContentError, DrawnForms, Fonts, Marker, PageBlocks, PageTextError, page_text,
+};
 use crate::forms::FileForm;
 use crate::forms::sigs::Signatures;
 use crate::generate::Saved;
 use crate::geom::Geom;
 use crate::materialize::emit::catalog::GENERATORS;
 use crate::open::{FileAnnots, FlatOutlineItem};
-use crate::pdf::forms::FieldFont;
+use crate::pdf::forms::{FieldFont, FormKind};
+use crate::pdf::gfx::TextPage;
 use crate::serialize::crypt::Crypt;
 use crate::store::{Blob, BlobCollision, BlobId, BlobKind, MemoryKind, Origin, Src};
 
@@ -51,14 +55,15 @@ pub use crate::pdf::semantics::xmp::{Conformance, PdfA, PdfUa};
 pub use limits::{ContentLimits, FormLimits, Limits};
 pub use pages::{PageFacts, Parent};
 
-/// A PDF, parsed: its blob, read lazily, how it's encrypted, and its
-/// page table.
+/// A PDF, parsed: its blob, read lazily, how it's encrypted, its page
+/// table and its kind of form.
 pub struct Source {
     blob: Blob,
     crypt: Option<Arc<Crypt>>,
     pdf: LazyPdf,
     limits: Limits,
     pages: Arc<[PageFacts]>,
+    form_kind: FormKind,
     /// Each page's blocks, once asked for, and what's known of the forms
     /// its pages draw.
     blocks: Box<[OnceLock<Arc<PageBlocks>>]>,
@@ -78,6 +83,9 @@ pub struct Source {
     /// each read once, or why it couldn't be ([`Source::field_font`]), at
     /// most [`FIELD_FONTS`] names.
     field_fonts: Mutex<HashMap<Vec<u8>, FieldFontRead>>,
+    /// The fonts its pages' text is read with ([`Source::text_page`]), a
+    /// font its pages share read once: at most [`TEXT_FONTS`] kept.
+    text_fonts: Mutex<Arc<Fonts>>,
     signatures: OnceLock<Arc<Signatures>>,
     /// Whether its earlier revisions hold field values its latest one
     /// doesn't, once asked ([`Source::earlier_values`]).
@@ -90,6 +98,15 @@ pub struct Source {
 /// ([`Source::field_font`]): a form's fields name a handful. Past it a
 /// font is read each time it's asked for.
 pub const FIELD_FONTS: usize = 256;
+
+/// The most fonts a source keeps for its pages' text
+/// ([`Source::text_page`]): past it they're let go together, and those
+/// the next pages draw in are read again. A file's pages share a few
+/// dozen (the heavy 7,000-page fixture has 72, which a Find over it holds
+/// in 4 MB); one put together from many files can have a subset of its
+/// own for every page, and a Find over it would otherwise keep them all
+/// for as long as the document is open.
+pub const TEXT_FONTS: usize = 256;
 
 /// A field's font as a source read it, or why it couldn't.
 pub type FieldFontRead = Result<Arc<FieldFont>, crate::pdf::forms::Error>;
@@ -175,12 +192,31 @@ pub enum PageTreeError {
     NoPages,
 }
 
+/// The kind of form `pdf` holds ([`crate::pdf::forms::kind`]), references
+/// followed as far as PDFium follows them. None where its form can't be
+/// read, with a log line: that is [`Source::form`]'s to tell, and no reason
+/// for the file not to open.
+fn form_kind(pdf: &LazyPdf) -> FormKind {
+    let Ok(catalog) = pdf.catalog() else {
+        return FormKind::None;
+    };
+    let failed = RefCell::new(None);
+    let objects = pages::OneHop {
+        pdf,
+        failed: &failed,
+    };
+    crate::pdf::forms::kind(objects, catalog).unwrap_or_else(|e| {
+        log::warn!("the file's kind of form can't be read: {e}");
+        FormKind::None
+    })
+}
+
 impl Source {
     /// `blob` read under `limits`: its cross-reference sections, trailer,
-    /// encryption and page table. A file of no pages doesn't open, but for
-    /// blank pages sheaf made with none, what a document made in memory
-    /// starts from ([`memory::empty`](crate::memory::empty)), and comments
-    /// read as data, which are on no page of their own
+    /// encryption, page table and kind of form. A file of no pages doesn't
+    /// open, but for blank pages sheaf made with none, what a document made
+    /// in memory starts from ([`memory::empty`](crate::memory::empty)), and
+    /// comments read as data, which are on no page of their own
     /// ([`MemoryKind::Comments`]).
     pub(crate) fn open(blob: Blob, limits: &Limits) -> Result<Source, OpenError> {
         let pdf = LazyPdf::open(blob.bytes().clone(), blob.password(), &limits.reader)?;
@@ -197,6 +233,7 @@ impl Source {
             pages => pages?.into(),
         };
         Ok(Source {
+            form_kind: form_kind(&pdf),
             blob,
             crypt,
             pdf,
@@ -213,6 +250,7 @@ impl Source {
             outline: OnceLock::new(),
             form: OnceLock::new(),
             field_fonts: Mutex::default(),
+            text_fonts: Mutex::default(),
             signatures: OnceLock::new(),
             earlier_values: OnceLock::new(),
             refused: AtomicBool::new(false),
@@ -358,6 +396,48 @@ impl Source {
         Ok(slot.get_or_init(|| Arc::new(blocks)).clone())
     }
 
+    /// Page `index`'s text, laid out ([`page_text()`]): what the
+    /// file's own page draws, nothing of sheaf's on it. Its fonts are read
+    /// with the source's own, which it keeps for its pages' text, so a font
+    /// they share is read once whoever reads them, and never by another
+    /// source's numbers; at most [`TEXT_FONTS`] are kept. Read each time
+    /// it's asked for, its streams without keeping them. Past the last
+    /// page, a page's with nothing on it.
+    pub fn text_page(&self, index: u32) -> Result<TextPage, PageTextError> {
+        let (contents, resources) = self.page(index).map_or((&[][..], None), |page| {
+            (&page.contents[..], page.resources.as_deref())
+        });
+        let rotation = self.geom(index).rotate;
+        let fonts = self.text_fonts().clone();
+        let text = page_text(
+            &self.pdf,
+            contents,
+            resources,
+            rotation,
+            &self.limits,
+            &fonts,
+        );
+        // Past the bound, the next page starts with none: another reader
+        // may have let them go already, and then they aren't these.
+        if fonts.len() > TEXT_FONTS {
+            let mut kept = self.text_fonts();
+            if Arc::ptr_eq(&kept, &fonts) {
+                *kept = Arc::default();
+            }
+        }
+        text
+    }
+
+    fn text_fonts(&self) -> std::sync::MutexGuard<'_, Arc<Fonts>> {
+        (self.text_fonts.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many fonts it keeps for its pages' text.
+    #[cfg(test)]
+    pub(crate) fn text_fonts_kept(&self) -> usize {
+        self.text_fonts().len()
+    }
+
     /// Whether page `index`'s blocks have been read.
     #[cfg(test)]
     pub(crate) fn blocks_known(&self, index: u32) -> bool {
@@ -436,6 +516,13 @@ impl Source {
     /// what pages inserted from it bring.
     pub fn outline(&self) -> &Arc<[FlatOutlineItem]> {
         (self.outline).get_or_init(|| crate::open::outline(self).into())
+    }
+
+    /// Whether it has a form, and whether that's XFA's, by PDFium's rules,
+    /// read as it opened from its catalog and the form's dictionary alone:
+    /// what's known of its form before [`form`](Self::form) reads it.
+    pub fn form_kind(&self) -> FormKind {
+        self.form_kind
     }
 
     /// Its form: the field tree, the widgets on its pages and what sheaf

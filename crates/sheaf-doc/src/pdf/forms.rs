@@ -54,6 +54,10 @@
 //! ([`on_state_name`](group::on_state_name)), are the family's, over plain
 //! data sheaf fills from its model (`crate::forms::group`).
 //!
+//! **A document's kind of form** ([`FormKind`]: none, an AcroForm, XFA
+//! beside one or in place of one) is the family's reading of the catalog
+//! ([`kind`]), what PDFium's `FPDF_GetFormType` answers.
+//!
 //! **Reading a form.** The family's own reading of a form's field tree
 //! and of a widget for its appearances (`read`, `Form`, `Field`,
 //! `FieldKind`, `FieldValue`, `Widget`; a text field's widget,
@@ -79,7 +83,7 @@ pub use pdf_forms::appearance::{
     PushAppearances, PushButton, TextField, ToggleAppearances, ToggleButton, Unmade, WidgetLook,
     check_box, combo_box, list_box, push_button, radio_button, text_with_fallback,
 };
-pub use pdf_forms::{COMB_CELLS, Cap, Error, FieldFlags, Quadding};
+pub use pdf_forms::{COMB_CELLS, Cap, Error, FieldFlags, FormKind, Quadding};
 #[cfg(test)]
 pub use pdf_forms::{FieldOption, selected_options};
 
@@ -135,6 +139,20 @@ pub fn font<'o, R: Resolve<'o> + Streams + Copy>(
             FieldFont::find(objects, none, name, &fonts, RULES, budget, &mut ())
         }
     }
+}
+
+/// The kind of form the document whose catalog is `catalog` holds, read
+/// from `objects` under PDFium's rules, on purpose: by ISO 32000's a
+/// `null` `/XFA` is none and `/NeedsRendering` counts through a reference,
+/// where PDFium has it the other way, and sheaf shows a form as its page
+/// view's engine takes it.
+///
+/// # Errors
+///
+/// An [`Error`]: the form's dictionary is locked, past one of the reader's
+/// caps, or behind I/O that failed.
+pub fn kind<'o, R: Resolve<'o>>(objects: R, catalog: &'o Dictionary) -> Result<FormKind, Error> {
+    FormKind::read(objects, catalog, RULES)
 }
 
 /// The form `catalog` names, as the family reads it from `objects` under

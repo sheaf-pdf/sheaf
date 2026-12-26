@@ -784,10 +784,6 @@ struct Tally {
     /// compared among them.
     compared: usize,
     indexes: usize,
-    /// Fields whose own dictionary is a widget beside kid widgets: sheaf
-    /// holds it at an index after the kids', where the family (as PDFium)
-    /// counts the kids alone.
-    own_after_kids: usize,
     /// Fields with widgets on no page, which the model doesn't hold, and
     /// how many: indexes none of whose widgets is compared.
     on_no_page: usize,
@@ -795,17 +791,10 @@ struct Tally {
     /// Of those, the indexes set beside the family's all the same, by the
     /// on state the field's record keeps for each.
     unheld_compared: usize,
-    /// Fields whose own dictionary is a widget beside kid widgets that no
-    /// page lists: past every kid, so in neither group, and one of the
-    /// field's widgets on no page (its `outside`).
-    own_on_no_page: usize,
-    /// sheaf's fields the family reads as no terminal field: a nameless
-    /// widget beside named kids, which the family reads as a field of its
-    /// own.
+    /// sheaf's fields the family reads as no terminal field.
     not_the_familys: usize,
     /// The family's check box and radio fields sheaf reads none of: in a
-    /// form sheaf reads as damaged, and others (a field reached only
-    /// through `/Parent`, a nameless widget beside named kids).
+    /// form sheaf reads as damaged, and others.
     family_only_damaged: usize,
     family_only: usize,
     /// Any other difference, which must be none.
@@ -816,11 +805,9 @@ impl Tally {
     fn add(&mut self, t: Tally) {
         self.compared += t.compared;
         self.indexes += t.indexes;
-        self.own_after_kids += t.own_after_kids;
         self.on_no_page += t.on_no_page;
         self.unheld += t.unheld;
         self.unheld_compared += t.unheld_compared;
-        self.own_on_no_page += t.own_on_no_page;
         self.not_the_familys += t.not_the_familys;
         self.family_only_damaged += t.family_only_damaged;
         self.family_only += t.family_only;
@@ -882,46 +869,25 @@ fn tally(o: &Opened) -> Tally {
             continue;
         }
         let (n, m) = (a.widgets.len(), b.widgets.len());
-        // The field's own dictionary is a widget beside its kids.
-        let own_widget = {
-            let d = pdf.get_dictionary(object).ok();
-            d.is_some_and(|d| {
-                d.get(b"Subtype").and_then(Object::as_name) == Some(&b"Widget"[..])
-                    && d.has(b"Kids")
-            })
-        };
+        // A field's own dictionary that is a widget beside its kids is an
+        // index after theirs in both.
         if n > m {
-            // The extra index is the field's own dictionary, the last,
-            // held where a page lists it.
-            let own = |aid: &(AnnotId, Option<String>)| {
-                st.annot(aid.0)
-                    .and_then(|r| r.widget())
-                    .is_some_and(|w| w.merged)
-            };
-            match n == m + 1 && own_widget && ours.shown[m].iter().all(own) {
-                true if !ours.shown[m].is_empty() => t.own_after_kids += 1,
-                true => {}
-                false => t.other.push(format!("{at}: {n} indexes, the family's {m}")),
-            }
+            t.other.push(format!("{at}: {n} indexes, the family's {m}"));
         }
         let unheld = (ours.shown[..n.min(m)]
             .iter()
             .filter(|w| w.is_empty())
             .count())
             + m.saturating_sub(n);
-        let own_unlisted = usize::from(own_widget && src.form().widget_by_object(object).is_none());
         // Every widget of the field on no page is accounted for.
-        if unheld + own_unlisted != usize::from(term.outside) {
-            t.other.push(format!(
-                "{at}: {unheld} unheld and {own_unlisted} of its own, {} outside",
-                term.outside
-            ));
+        if unheld != usize::from(term.outside) {
+            t.other
+                .push(format!("{at}: {unheld} unheld, {} outside", term.outside));
         }
         if unheld > 0 {
             t.on_no_page += 1;
             t.unheld += unheld;
         }
-        t.own_on_no_page += own_unlisted;
         let on = ours.states(&a);
         for (i, &shows_on) in on.iter().enumerate().take(n.min(m)) {
             // An index the model holds no widget at is named and exports
@@ -989,15 +955,13 @@ fn corpus_groups_are_the_familys() {
     }
     t.other.sort();
     eprintln!(
-        "{} check box and radio fields compared, {} indexes; {} own after kids; {} fields \
-         with {} widgets on no page; {} own on no page; {} not the family's; the family's \
+        "{} check box and radio fields compared, {} indexes; {} fields \
+         with {} widgets on no page; {} not the family's; the family's \
          alone: {} in damaged forms, {} others",
         t.compared,
         t.indexes,
-        t.own_after_kids,
         t.on_no_page,
         t.unheld,
-        t.own_on_no_page,
         t.not_the_familys,
         t.family_only_damaged,
         t.family_only,
@@ -1006,26 +970,22 @@ fn corpus_groups_are_the_familys() {
     let held: BTreeMap<&str, usize> = BTreeMap::from([
         ("compared", t.compared),
         ("indexes", t.indexes),
-        ("own_after_kids", t.own_after_kids),
         ("on_no_page", t.on_no_page),
         ("unheld", t.unheld),
         ("unheld_compared", t.unheld_compared),
-        ("own_on_no_page", t.own_on_no_page),
         ("not_the_familys", t.not_the_familys),
         ("family_only_damaged", t.family_only_damaged),
         ("family_only", t.family_only),
     ]);
     let expected = BTreeMap::from([
-        ("compared", 63_116),
-        ("indexes", 76_925),
-        ("own_after_kids", 36),
-        ("on_no_page", 105),
-        ("unheld", 109),
-        ("unheld_compared", 109),
-        ("own_on_no_page", 10),
-        ("not_the_familys", 1),
+        ("compared", 63_117),
+        ("indexes", 76_962),
+        ("on_no_page", 115),
+        ("unheld", 119),
+        ("unheld_compared", 119),
+        ("not_the_familys", 0),
         ("family_only_damaged", 28),
-        ("family_only", 2),
+        ("family_only", 0),
     ]);
     assert_eq!(held, expected);
 }

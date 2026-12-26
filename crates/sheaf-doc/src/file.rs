@@ -54,7 +54,7 @@ impl PdfFile {
 
 use std::collections::HashMap;
 
-use crate::pdf::annots::{self, AnnotFlags, TypedAnnot};
+use crate::pdf::annots::{self, AnnotFlags};
 use crate::pdf::{Dictionary, Object, ObjectId, Value, text};
 use sheaf_edit::Rotation;
 
@@ -527,26 +527,21 @@ fn foreign<P: Objects + ?Sized>(
         };
         Some(thread_name(d))
     };
-    // A note's state is the family's; another subtype's, as written.
-    let (model, state) = match a.typed() {
-        TypedAnnot::Text(t) => (
-            t.state_model.clone().unwrap_or_default(),
-            t.state.clone().unwrap_or_default(),
-        ),
-        _ => (text(b"StateModel"), text(b"State")),
-    };
-    let state = match (model, state) {
+    let state = a.state().cloned().unwrap_or_default();
+    let state = match (
+        state.model.unwrap_or_default(),
+        state.state.unwrap_or_default(),
+    ) {
         (_, s) if s.is_empty() => None,
         // Acrobat's default model.
         (m, s) if m.is_empty() => Some((crate::annot::REVIEW.to_string(), s)),
         (m, s) => Some((m, s)),
     };
-    let markup = a.markup();
     Some(ForeignAnnot {
         subtype,
-        // What isn't a markup annotation has no author in the family's
-        // view: its `/T` as PDFium reads any annotation's.
-        author: (markup.and_then(|m| m.author.clone()))
+        // A `/T` that's a movie's or a screen's own title is no author in
+        // the family's view: it's listed as PDFium reads any annotation's.
+        author: (a.author().map(str::to_string))
             .or_else(|| {
                 let (_, t) = pdf.dereference(dict.get(b"T")?).ok()?;
                 Some(text::decode(t.as_bytes()?))

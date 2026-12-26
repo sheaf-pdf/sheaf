@@ -35,7 +35,7 @@ ort = { version = "=2.0.0-rc.13", optional = true, default-features = false, fea
 [dev-dependencies]
 # The examples and the engines' tests render pages themselves, read from
 # files.
-sheaf-render.workspace = true
+sheaf-render = { workspace = true, features = ["oracle"] }
 sheaf-util.workspace = true
 env_logger.workspace = true
 serde_json.workspace = true

@@ -703,10 +703,12 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
         let mut on_states = Vec::new();
         if matches!(kind, FieldKind::CheckBox | FieldKind::Radio) {
             for &(w, _) in &widgets {
-                let states = (pdf.dictionary(w))
-                    .and_then(|d| normal_of(pdf, d))
-                    .and_then(Object::as_dict);
-                let on = states.and_then(|n| on_state_of(pdf, n));
+                let normal = pdf.dictionary(w).and_then(|d| normal_of(pdf, d));
+                // One stream has no states: its dictionary isn't theirs.
+                let on = match normal.map(Object::value) {
+                    Some(PdfValue::Dict(n)) => on_state_of(n).map(|(on, _)| latin1(on)),
+                    _ => None,
+                };
                 on_states.push(on.filter(|on| self.spend(on.len())));
             }
             if self.damaged.is_some() {
@@ -1073,7 +1075,7 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
         let state = state.filter(|s| self.spend(s.len())).map(latin1);
         let normal = normal_of(pdf, d);
         let mut states = Vec::new();
-        let mut on_state = None;
+        let (mut on_state, mut on_drawn) = (None, false);
         if let Some(PdfValue::Dict(n)) = normal.map(Object::value) {
             for (name, _) in n.iter() {
                 if !self.spend(name.len()) {
@@ -1082,7 +1084,10 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
                 states.push(latin1(name));
             }
             // One of the names just counted, so nothing more is.
-            on_state = on_state_of(pdf, n);
+            if let Some((on, value)) = on_state_of(n) {
+                on_state = Some(latin1(on));
+                on_drawn = resolve(pdf, value).is_some_and(|o| o.as_stream().is_some());
+            }
         }
         let has_appearance = match normal.map(Object::value) {
             Some(PdfValue::Stream(_)) => true,
@@ -1113,6 +1118,7 @@ impl<'a, P: Objects + ?Sized> Reader<'a, P> {
             state,
             states,
             on_state,
+            on_drawn,
             has_appearance,
             pressed,
             actions,
@@ -1129,19 +1135,14 @@ fn normal_of<'a, P: Objects + ?Sized>(pdf: &'a P, d: &'a Dictionary) -> Option<&
         .and_then(|n| resolve(pdf, n))
 }
 
-/// The name of the on state of a normal appearance's states `n`: of its
-/// names that aren't empty or `Off` and whose value is a stream, the least
-/// by its bytes, as the family reads one under PDFium's rules (as PDFium
-/// keeps a dictionary's names in order). Only the names are sorted, and a
-/// value is followed until one is a stream.
-fn on_state_of<P: Objects + ?Sized>(pdf: &P, n: &Dictionary) -> Option<String> {
-    let mut names: Vec<(&[u8], &Object)> = (n.iter())
+/// The on state of a normal appearance's states `n`, its name and what it
+/// holds: of its names that aren't empty or `Off`, the least by its bytes,
+/// whatever it holds, as the family reads one under PDFium's rules (as
+/// PDFium keeps a dictionary's names in order).
+fn on_state_of(n: &Dictionary) -> Option<(&[u8], &Object)> {
+    (n.iter())
         .filter(|(name, _)| !name.is_empty() && *name != b"Off")
-        .collect();
-    names.sort_by_key(|&(name, _)| name);
-    let is_stream = |o: &Object| resolve(pdf, o).is_some_and(|o| o.as_stream().is_some());
-    let (name, _) = names.into_iter().find(|&(_, o)| is_stream(o))?;
-    Some(latin1(name))
+        .min_by_key(|&(name, _)| name)
 }
 
 /// A value read before the field's kind was known, made to fit it: a

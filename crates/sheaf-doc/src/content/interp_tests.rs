@@ -28,8 +28,12 @@ use crate::pdf::{
     dictionary,
 };
 
+use crate::Rotation;
 use crate::content::fixture::{self, Fixture};
-use crate::content::{Concat, FillRule, Font, Fonts, Objects, Paint, ReadObjects, Unkept};
+use crate::content::{
+    Concat, ContentFault, FillRule, Font, Fonts, Objects, PageTextError, Paint, ReadObjects,
+    Unkept, contents, page_text,
+};
 use crate::pdf::content::Operators;
 use crate::source::{ContentLimits, Limits};
 
@@ -361,7 +365,7 @@ fn predefined_cmaps_place_their_glyphs() {
     let mut expected = [
         at(0x41, 264, "A", 100.0, 105.0, 700.0), at(0x82a0, 843, "あ", 105.0, 115.0, 700.0),
         at(0x889f, 1125, "亜", 115.0, 124.0, 700.0), at(0xb1, 343, "ｱ", 124.0, 127.0, 700.0),
-        at(0x41, 264, "A", 100.0, 105.0, 680.0), at(0x20, 231, "\u{2002}", 105.0, 107.5, 680.0),
+        at(0x41, 264, "A", 100.0, 105.0, 680.0), at(0x20, 231, " ", 105.0, 107.5, 680.0),
         at(0x41, 264, "A", 113.5, 118.5, 680.0),
         at(0x41, 34, "A", 100.0, 105.5, 660.0), at(0x3042, 843, "あ", 105.5, 115.0, 660.0),
         at(0x65e5, 3284, "日", 115.0, 123.5, 660.0),
@@ -1142,9 +1146,9 @@ fn gone() -> crate::pdf::Error {
     crate::pdf::Error::IO(std::io::Error::other("the source went away"))
 }
 
-/// The form an error says couldn't be read: a form whose stream doesn't
-/// decode, pdf-gfx's error, or a damaged object content that draws forms
-/// isn't read through, sheaf's.
+/// The form an error says couldn't be read: one whose stream passes a cap,
+/// pdf-gfx's error, or one the file broke, or another damaged object, which
+/// content that draws forms isn't read through, sheaf's.
 fn unread_form(e: &Error) -> Option<ObjectId> {
     match e {
         Error::Gfx(GfxError::FormStream { form, .. }) => Some(*form),
@@ -1271,6 +1275,85 @@ fn a_font_whose_program_fails_by_io_stops_the_page() {
         }
         let damaged = read(damaged, forms).expect("read without its program");
         assert!(damaged.glyphs > 0, "{forms:?}");
+    }
+}
+
+/// A page's text is read past a form or a content stream the file has
+/// damaged, which draws nothing, where an interpretation that draws forms
+/// stops at the one and [`PageContent::read`] at the other, and as far as
+/// content the file leaves open lexes; but not past one the source's I/O
+/// fails to read, nor a cap.
+///
+/// [`PageContent::read`]: crate::content::PageContent::read
+#[test]
+fn text_is_read_past_damage_alone() {
+    let f = fixture::marked();
+    let resources = f.resources().and_then(Object::as_dict);
+    let xobjects = resources.and_then(|r| r.get(b"XObject")?.as_dict());
+    let form = xobjects.and_then(|x| x.get(b"Fm")?.as_reference());
+    let form = form.expect("/Fm");
+    let contents = contents(f.page());
+    let read = |pdf: &Pdf, id, error| {
+        let source = Unreadable {
+            pdf,
+            id,
+            error,
+            lent: false,
+        };
+        let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
+        page_text(
+            &source,
+            &contents,
+            f.resources(),
+            Rotation::R0,
+            &lim,
+            &fonts,
+        )
+    };
+    let text = read(&f.pdf, form, damaged).expect("read past the form");
+    assert_eq!(text.text(), "a\nA\na\nb\na");
+    match read(&f.pdf, form, gone) {
+        Err(PageTextError::Gfx(GfxError::Unreadable(u))) => assert_eq!(u.id, form),
+        other => panic!("{other:?}"),
+    }
+    let broken = Stream::new(
+        dictionary! { "Filter" => Object::name("FlateDecode") },
+        b"no zlib".to_vec(),
+    );
+    let first = contents[0];
+    match read(&f.pdf, first, gone) {
+        Err(PageTextError::Content(ContentFault::Stream { stream, .. })) => {
+            assert_eq!(stream, first);
+        }
+        other => panic!("{other:?}"),
+    }
+    // One whose object doesn't read, and one whose data doesn't decode.
+    let without = read(&f.pdf, first, damaged).expect("read past its object");
+    let mut pdf = f.pdf.clone();
+    pdf.objects.insert(first, broken.into());
+    assert!(crate::content::PageContent::read(&pdf, &contents, &Limits::DEFAULT).is_err());
+    let nothing = ObjectId::new(0, 0);
+    let undecoded = read(&pdf, nothing, gone).expect("read past its data");
+    assert_eq!(undecoded, without);
+
+    // A stream that decodes and is left open, a string that doesn't end,
+    // is read as far as it lexes: the page has the text before it. A cap
+    // passed is no damage of the file's, and fails the page.
+    let mut pdf = f.pdf.clone();
+    let open = pdf.add_object(Stream::new(dictionary! {}, b" BT (left open".to_vec()));
+    let deep = pdf.add_object(Stream::new(dictionary! {}, b"q ".repeat(600)));
+    let whole = |pdf: &Pdf, contents: &[ObjectId]| {
+        let (lim, fonts) = (Limits::DEFAULT, Fonts::default());
+        page_text(pdf, contents, f.resources(), Rotation::R0, &lim, &fonts)
+    };
+    let left_open = [&contents[..], &[open]].concat();
+    let text = whole(&pdf, &left_open).expect("read to where it's left open");
+    assert_eq!(text.text(), "a\nA\na\ninside\nb\na");
+    let was = whole(&pdf, &contents).expect("the page as it was");
+    assert_eq!(text.chars(), was.chars());
+    match whole(&pdf, &[deep]) {
+        Err(PageTextError::Gfx(GfxError::Limit(_))) => {}
+        other => panic!("{other:?}"),
     }
 }
 

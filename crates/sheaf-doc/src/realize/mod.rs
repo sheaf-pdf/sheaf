@@ -23,6 +23,11 @@
 //! page of such a source renders from its group, untouched or not: there's
 //! no base engine to draw it (Greg, 2026-10-20). Nothing reaches disk.
 //!
+//! **A page's text** ([`Realizer::page_text`], M18 slice 27) needs no
+//! engine: an untouched page's is its source page's, refused or not, and
+//! any other's is read from its delta's objects over the source's, as its
+//! group would draw it.
+//!
 //! **Bounds.** The deltas kept are at most [`DELTAS_BYTES`] by estimate,
 //! the oldest let go first; a delta let go is emitted again when its group
 //! is next opened. Each source's allocator grows by every key its sections
@@ -40,6 +45,7 @@ mod inputs;
 mod key;
 #[cfg(test)]
 mod key_tests;
+mod page_text;
 mod untouched;
 #[cfg(test)]
 mod untouched_tests;

@@ -50,6 +50,10 @@
 //!   3), read from sheaf's sources ([`Objects`]) under sheaf's caps, an
 //!   object that doesn't read stopping it as its reason says; and
 //!   [`fixture`], pages built to test it, for other crates' tests too.
+//! - [`page_text()`]: its text laid out in reading order, each character
+//!   with where it's drawn, by pdf-gfx's text page (M18 slice 27): what
+//!   sheaf's lines, words and Find ([`PageChars`](crate::PageChars)) are
+//!   made from.
 //! - [`ContentWriter`]: content written, its resources ([`Res`]) named at
 //!   the end ([`Reserved`], [`ResourceNeeds`]): pdf-content-streams', as
 //!   are the types its calls take. Text goes in through [`DrawText`], in a
@@ -69,6 +73,7 @@ pub mod interp;
 #[cfg(test)]
 mod interp_tests;
 mod page;
+mod page_text;
 mod place;
 pub mod sink;
 #[cfg(test)]
@@ -99,5 +104,8 @@ pub use page::{
     Concat, ContentFault, Objects, PageContent, Pos, ReadObjects, SpanAcross, Unkept, contents,
     properties, res_cx,
 };
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) use page_text::laid_out;
+pub use page_text::{PageTextError, page_text};
 pub use place::place_form;
 pub use text_bag::{TextBag, text_bag};

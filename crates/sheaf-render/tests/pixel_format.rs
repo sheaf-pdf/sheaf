@@ -84,7 +84,8 @@ fn a_transparent_render_is_rgba_and_clear_where_nothing_is_drawn() {
     // Red in the page's lower left quarter, nothing elsewhere.
     let bytes = page_drawing(b"1 0 0 rg 0 0 50 50 re f");
     let engine = PdfiumEngine::open_bytes(bytes.into(), None).unwrap();
-    let stamp = engine.render_transparent(PageIndex(0), 20).unwrap();
+    let size = engine.page_size(PageIndex(0)).unwrap();
+    let stamp = engine.render_transparent(PageIndex(0), size, 20).unwrap();
     assert_eq!((stamp.width, stamp.height), (20, 20));
     assert_eq!(stamp.format, PixelFormat::Rgba);
     let at = |x: usize, y: usize| {
@@ -120,7 +121,8 @@ fn a_transparent_render_holds_these_bytes_where_nothing_is_drawn() {
     // Red in the page's lower left quarter, 10 px square at 20 px wide.
     let bytes = page_drawing(b"1 0 0 rg 0 0 50 50 re f");
     let engine = PdfiumEngine::open_bytes(bytes.into(), None).unwrap();
-    let stamp = engine.render_transparent(PageIndex(0), 20).unwrap();
+    let size = engine.page_size(PageIndex(0)).unwrap();
+    let stamp = engine.render_transparent(PageIndex(0), size, 20).unwrap();
     let pixel = |x: usize, y: usize| match x < 10 && y >= 10 {
         true => [255, 0, 0, 255],
         false => CLEAR,
@@ -322,7 +324,7 @@ fn a_page_under_a_point_wide_draws_whole_however_high_it_comes_out() {
         assert_eq!((page.width, page.height), (320, 1), "turned, {draw:?}");
     }
     // A stamp's picture is sized the same way.
-    let stamp = engine.render_transparent(PageIndex(0), 320).unwrap();
+    let stamp = engine.render_transparent(PageIndex(0), size, 320).unwrap();
     let red = [255, 0, 0, 255].repeat(320);
     assert_rows(&stamp, (320, 195_840), &red, "a stamp's picture");
 }

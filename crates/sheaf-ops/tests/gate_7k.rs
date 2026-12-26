@@ -95,8 +95,8 @@
 //! header, every page's preview drawn through a pool of its own, two panes'
 //! groups pinned, with each group's assembly in the time. Slice 14's are
 //! Find over every page of the synthetic and the heavy through the text
-//! service, as opened and with a header on every page, with the engines its
-//! pool opened (the base engine again past its bound), with neither a
+//! service, as opened and with a header on every page, with the engines the
+//! views' pool opened, none since M18 slice 27, with neither a
 //! baseline nor a gate, one run each; and alone in
 //! `text_walks_on_the_synthetic_and_heavy_7k`, Find Blank Pages over every
 //! page and Find with a header on every page past six pinned group engines,
@@ -1154,9 +1154,9 @@ fn gates(kind: Kind) {
 
     // Find over every page through the text service (slice 14), one run
     // each, a walk taking seconds: "Draft", on no page of the file as
-    // opened, every page read from the base engine, which opens again past
-    // its bound (§10.3); then with a header on every page, which it finds
-    // once a page, each read from its group's realization. No baseline or
+    // opened, every page read from its source; then with a header on every
+    // page, which it finds once a page, each read from its delta's
+    // objects. Neither opens an engine. No baseline or
     // gate.
     if kind != Kind::Scanned {
         for headed in [false, true] {
@@ -1854,11 +1854,11 @@ fn gates(kind: Kind) {
 }
 
 /// Find for "Draft" over every page of `doc` as the app's Find walks it
-/// (slice 14): through a pool and a text of their own, in the screen's
-/// budget, under the screen's inputs, with the engines of its first
-/// `pinned` groups drawn and pinned first, as panes and the strip pin
-/// theirs. The time to its end, the matches found, and the engines
-/// the pool opened while it walked.
+/// (slice 14): through views and a text of their own, under the screen's
+/// inputs, with the engines of its first `pinned` groups drawn and pinned
+/// first, as panes and the strip pin theirs. The time to its end, the
+/// matches found, and the engines the views' pool opened while it walked:
+/// none, as text asks no engine (M18 slice 27).
 fn find_every_page(doc: &Document, pinned: usize) -> (Duration, usize, usize) {
     let pool = EnginePool::new().unwrap();
     let views = Views::new(pool.clone());
@@ -1867,7 +1867,7 @@ fn find_every_page(doc: &Document, pinned: usize) -> (Duration, usize, usize) {
         .collect();
     pool.pin(pool.owner(), keys);
     let before = pool.opened();
-    let text = Text::new(views, Budget::Screen);
+    let text = Text::new(views.realizer().clone());
     let q = Query::literal("Draft", false).unwrap();
     let walk = text.search(doc.state(), q, &ViewInputs::screen());
     let (took, told) = timed(|| block_on(walk.collect::<Vec<Found>>()));
@@ -1881,7 +1881,31 @@ fn find_every_page(doc: &Document, pinned: usize) -> (Duration, usize, usize) {
             _ => 0,
         })
         .sum();
-    (took, hits, pool.opened() - before)
+    let opened = pool.opened() - before;
+    assert_eq!(opened, 0, "Find opened engines");
+    (took, hits, opened)
+}
+
+/// Find for "Draft" over every page of `doc` as opened, each read from its
+/// source, by a text of its own: the time to its end, and the memory over
+/// it, whose end is what's resident once the walk is done and the
+/// allocator's free pages are handed back, the document still held: what a
+/// Find leaves a document holding, its sources' fonts among it (M18 slice
+/// 27).
+fn find_as_opened(doc: &Document) -> (Duration, Option<Mem>) {
+    let text = Text::new(Arc::new(Realizer::new()));
+    let q = Query::literal("Draft", false).unwrap();
+    let ((took, told), mem) = with_mem(|| {
+        let walk = text.search(doc.state(), q, &ViewInputs::screen());
+        let walked = timed(|| block_on(walk.collect::<Vec<Found>>()));
+        release_free_memory();
+        walked
+    });
+    assert!(
+        matches!(told.last(), Some(Found::Done)),
+        "Find ran to its end"
+    );
+    (took, mem)
 }
 
 /// The middle page `middle` of `doc` with a header and recognized text,
@@ -2843,18 +2867,24 @@ impl Progress for GroupsOpened {
 }
 
 /// Slice 14's walks over every page of the synthetic and heavy 7k, with
-/// neither a baseline nor a gate: Find Blank Pages as `sheaf
+/// neither a baseline nor a gate: Find over the file as opened, each page
+/// read from its source, with what it adds to the process's memory and
+/// what it leaves held ([`find_as_opened`]); Find Blank Pages as `sheaf
 /// remove-blanks` runs it, through a pool of its own in the background's
 /// budget, the text of every page without annotations read;
 /// and Find with a header on every page and [`SCREEN_ENGINES`] groups'
-/// engines pinned, as a split window and the strip pin theirs, so the
-/// walk's own group engine is the only one the screen's count may close.
-/// Each with the engines its pool opened.
+/// engines pinned, as a split window and the strip pin theirs, each page
+/// read from its delta. Each with the engines its pool opened, Find none.
 #[test]
 #[ignore = "gate: cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1"]
 fn text_walks_on_the_synthetic_and_heavy_7k() {
     for kind in [Kind::Synthetic, Kind::Heavy] {
         let path = fixture(kind);
+        // Opened for it alone, so no walk before it has read a font.
+        let (opened_find, opened_mem) = {
+            let doc = sheaf_doc::open::file(&path, None).unwrap().doc;
+            find_as_opened(&doc)
+        };
         let mut doc = sheaf_doc::open::file(&path, None).unwrap().doc;
         let pool = EnginePool::new().unwrap();
         let views = Views::new(pool.clone());
@@ -2883,6 +2913,9 @@ fn text_walks_on_the_synthetic_and_heavy_7k() {
                 Row::time("Find Blank Pages, every page", blanks, f64::NAN, ""),
                 count("Find Blank Pages, pages found", found),
                 count("Find Blank Pages, engines opened", blanks_opened),
+                Row::time("Find, as opened", opened_find, f64::NAN, ""),
+                Row::added("Find, as opened", opened_mem, f64::NAN, ""),
+                Row::held("Find, as opened", opened_mem),
                 Row::time(&find_what, find, f64::NAN, ""),
                 count(&format!("{find_what}, engines opened"), find_opened),
             ],
@@ -3969,6 +4002,18 @@ impl Row {
             unit: "MB",
             baseline: baseline_mb,
             gate: gate.into(),
+        }
+    }
+
+    /// What `what` left resident past the RSS the process held when it
+    /// started.
+    fn held(what: &str, mem: Option<Mem>) -> Row {
+        Row {
+            what: format!("{what}, RSS held after"),
+            now: mem.map(|m| mb(m.end.saturating_sub(m.start))),
+            unit: "MB",
+            baseline: f64::NAN,
+            gate: String::new(),
         }
     }
 

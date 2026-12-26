@@ -118,8 +118,9 @@ pdf-forms = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", de
 pdf-semantics = { git = "https://github.com/sheaf-pdf/pdf-lint", branch = "main", default-features = false, features = ["clock"] }
 # And pdfs, for its render backends' trait and its PDFium adapter (M18
 # slice 25), behind sheaf-doc's `render` feature: sheaf-render's engines
-# are the adapter's documents, drawn through the trait, their text and
-# form type asked of PDFium under the adapter's one lock. `pdfium` brings
+# are the adapter's documents, drawn through the trait, and asked for
+# pixels alone (M18 slice 27): only tests ask PDFium for more, under the
+# adapter's one lock. `pdfium` brings
 # pdf-raster's options and pixmaps, and pdf-images under them. Without its
 # defaults: they would turn `programs` on under sheaf's interpreter (as
 # pdf-annots' would) and pdf-color's `icc`. (Not the `pdfium` crate of

@@ -22,8 +22,8 @@ fn matches_to_wit(hits: Vec<TextHit>) -> Vec<w::TextMatch> {
 
 /// Page `page` of the call's document, its text as the file will draw it
 /// now: recognized text and a header, saved or not, with it, and no
-/// annotation's or field's text, which PDFium never reads as a page's
-/// text (M10.5 §14.3; [`ViewInputs::plugin_text`]). Read: what it draws
+/// annotation's or field's text, which is no text of the page's
+/// (M10.5 §14.3; [`ViewInputs::plugin_text`]). Read: what it draws
 /// so.
 fn drawn_text(host: &mut HostState, page: u64) -> Result<Arc<PageChars>, String> {
     let inputs = ViewInputs::plugin_text();

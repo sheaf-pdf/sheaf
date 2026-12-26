@@ -44,8 +44,8 @@ run that way may draw otherwise, and the log's `PDFium: bound …` line (at
 directory's library and no other. What sheaf-render binds is the
 process's one PDFium: it hands the binding to the family's adapter
 (`sheaf_render::pdfium::backend()`), which draws every page, and every
-call into PDFium, the adapter's and sheaf's own (a page's text, the
-form's type, the tests'), holds the adapter's one lock.
+call into PDFium, the adapter's and sheaf's own (the tests': a page's
+size and text, the form's type), holds the adapter's one lock.
 
 **Standard operations** are in the `justfile` (`cargo install just`; `just`
 lists them):
@@ -106,6 +106,21 @@ lists them):
   a move of PDFium's build, of pdfium-render or of the PDF layer's pin,
   or a change to how sheaf-render asks for a draw, and `diff` the two
   files.
+- `just tier-text` reads the text of every page the content interpreter's
+  tiers read from the PDF family and from PDFium, and classes each page by
+  how the two differ: every class's count, those of the spaces, line
+  breaks, characters, boxes and turns only one of them has, and those of
+  the pages the product decides otherwise by one's text than by the
+  other's (whether a page has text, OCR's check of it, what Find Blank
+  Pages takes it to say, each asked of the product's own code), is held
+  exactly, by set, in `crates/sheaf-ops/tests/text_corpus_held.tsv`
+  (`SHEAF_TEXT_WRITE_HELD=1` writes it from a whole run). It's in
+  `just premerge`. `SHEAF_TEXT_DUMP=<an absolute path>` also writes a line
+  a page, and `SHEAF_TEXT_ONLY=<corpus paths, comma-separated>` narrows it
+  (where each page first differs printed, nothing held).
+- `just text-compare <a> <b>` lists the pages whose text got worse from
+  one of those files to another, a line each: run `tier-text` with
+  `SHEAF_TEXT_DUMP` before and after a change to what lays text out.
 - `just tier-pages` sets the page table beside PDFium over the scans,
   signatures and conformance suites and the pool sample: each file PDFium
   opens opens as a source, with PDFium's count of pages, each at
@@ -253,14 +268,13 @@ crates.io snapshot of Zed's tree: [prior art](prior-art/rust-ecosystem.md#gpui-p
    another parser than the one that draws it.
    [Prior art](prior-art/rust-ecosystem.md#gpuis-own-releases) has what
    each bump changed.
-5. Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
-   warnings` and `cargo test --workspace`, then a UI smoke test: open a
-   corpus PDF with `--timing --selftest-save out.pdf` and with
-   `--selftest-annot out.pdf` (a `--script` ending in `{"quit": true}`
-   closes the window), and look at the window: under both builds, the same
-   view at the same window size should look the same. Put the timings in
-   the bump's commit message and compare them with the last bump's (`git
-   log -- Cargo.toml`). Fix what broke in the same change. Windows CI
+5. Run `cargo fmt --check`, `just clippy` and `cargo test --workspace`,
+   then a UI smoke test: open a corpus PDF with `--timing --selftest-save
+   out.pdf` and with `--selftest-annot out.pdf` (a `--script` ending in
+   `{"quit": true}` closes the window), and look at the window: under both
+   builds, the same view at the same window size should look the same. Put
+   the timings in the bump's commit message and compare them with the last
+   bump's (`git log -- Cargo.toml`). Fix what broke in the same change. Windows CI
    covers the Windows backend; macOS CI builds the macOS one and runs its
    tests, but sheaf-app's window tests are Linux-only, so a change to the
    macOS backend needs a run on a Mac.

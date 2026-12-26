@@ -1394,6 +1394,7 @@ fn event_records(r: &mut EventRecords, event: &Event<'_>) {
             let why = match why {
                 Refused::Cycle => 0,
                 Refused::Depth => 1,
+                Refused::Unread => 2,
                 _ => 255,
             };
             r.number("why", why);

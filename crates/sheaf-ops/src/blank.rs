@@ -17,9 +17,9 @@
 //! or not, never makes a page content. Its text is read with its
 //! recognized text, saved or not, which is the page's too, and its pixels
 //! without, recognized text being invisible. An edited, inserted or
-//! duplicated page is read from its realization, and so is every page of
-//! a source PDFium refuses.
-//! The engines open in the background's budget, so a search never closes
+//! duplicated page is drawn from its realization, and so is every page of
+//! a source PDFium refuses; text is read without an engine ([`Text`]).
+//! The engines that draw open in the background's budget, so a search never closes
 //! one the screen shows.
 
 use std::collections::HashSet;
@@ -96,15 +96,19 @@ static INTENTIONAL: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// What a page's text says about it.
-#[derive(Debug, PartialEq)]
-enum Says {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Says {
     /// No real text: the pixels decide.
     Nothing,
     IntentionallyBlank,
     Content,
 }
 
-fn text_says(text: &str) -> Says {
+/// What `text`, a page's as [`PageChars::text`](sheaf_doc::PageChars::text)
+/// reads it, says of whether the page is blank: [`find`]'s first question
+/// of a page, before its pixels. Public for the corpus tier that holds it
+/// the same whichever engine read the text (`just tier-text`).
+pub fn text_says(text: &str) -> Says {
     let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
     if letters(text) < 3 {
         return Says::Nothing;
@@ -139,7 +143,7 @@ pub fn find(
     };
     progress.set_total(Some(wanted.len() as u64), PAGES);
     let pages: Vec<_> = st.pages().collect();
-    let text = Text::new(views.clone(), Budget::Background);
+    let text = Text::new(views.realizer().clone());
     let content = ViewInputs::content_only();
     let read = TextOpts {
         inputs: ViewInputs {

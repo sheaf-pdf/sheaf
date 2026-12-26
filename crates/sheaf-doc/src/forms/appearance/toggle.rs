@@ -8,9 +8,10 @@
 //! and of `Off`, each `Off` one none where it would paint nothing.
 //!
 //! **Made only where its file has none to show.** A widget whose file's
-//! normal appearance has an on state keeps its appearances whatever state
+//! normal appearance has an on state that is a stream keeps its appearances whatever state
 //! it shows: only its `/AS` moves (M10 proposal 10: on states come from
-//! `/AP /N`). One whose file has none, or `Off` alone, gets the whole set
+//! `/AP /N`). One whose file has none, a name that holds no
+//! stream, or `Off` alone, gets the whole set
 //! where its state changed, as PDFium makes every state at once; and one
 //! whose file has none gets it whatever its state where its form says
 //! `/NeedAppearances` and a save rewrites the form
@@ -111,9 +112,10 @@ pub fn state_changed(st: &DocState, aid: AnnotId) -> Option<&str> {
 /// Whether widget `aid`, `w`, a check box's or radio button's, needs its
 /// appearances made ([`stale`](super::stale)): it shows a state its file's
 /// doesn't ([`state_changed`]), and its source widget as read has no on
-/// state in its normal appearance (or wasn't read).
+/// state in its normal appearance, or one that holds no stream (or wasn't
+/// read).
 pub(super) fn stale(st: &DocState, aid: AnnotId, w: &Widget) -> bool {
-    state_changed(st, aid).is_some() && read_widget(w).is_none_or(|read| read.on_state.is_none())
+    state_changed(st, aid).is_some() && read_widget(w).is_none_or(|read| !read.on_drawn)
 }
 
 /// `look`'s appearances, made by pdf-forms ([`check_box`] or

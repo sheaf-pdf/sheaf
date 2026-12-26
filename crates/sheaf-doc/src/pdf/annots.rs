@@ -32,10 +32,10 @@ use super::gfx::{Matrix, Rect};
 use crate::pdf::{Budget, Dictionary, ObjectId, Resolve};
 
 pub use pdf_annots::{
-    Annot, AnnotColor, AnnotFlags, AnnotSubtype, AppearanceEntry, Appearances, AttachmentIcon,
-    BorderStyle, Cap, Error, FileAttachmentAnnot, FreeTextIntent, LineEnding, LineIntent,
-    PolyIntent, PolyKind, ReplyKind, ShapeKind, StampName, SynthesizedAp, TextMarkupKind,
-    TypedAnnot,
+    Annot, AnnotColor, AnnotFlags, AnnotState, AnnotSubtype, AppearanceEntry, Appearances,
+    AttachmentIcon, BorderStyle, Cap, Error, FileAttachmentAnnot, FreeTextIntent, LineEnding,
+    LineIntent, PolyIntent, PolyKind, ReplyKind, ShapeKind, StampName, SynthesizedAp,
+    TextMarkupKind, TypedAnnot,
 };
 
 /// The appearances the family draws of sheaf's marks (`synth_*`), in place

@@ -18,7 +18,8 @@
 //! pages, however many, keeps nothing more of the source, under sheaf's
 //! caps ([`ContentLimits::bounds`](crate::source::ContentLimits::bounds)). An object the source can't read
 //! for a reason that isn't the file's (I/O, a password, a cap) stops
-//! either, as pdf-gfx's own error ([`Error::Gfx`]); one that is damaged,
+//! either, as pdf-gfx's own error ([`Error::Gfx`]); one that is damaged, or
+//! a form whose stream the file broke,
 //! which pdf-gfx reads as none and never fails for, stops one that draws
 //! forms ([`Forms::Descend`]), where text is to be taken out of what's
 //! drawn through it, as an error of sheaf's own ([`Error::Damaged`]), and
@@ -50,12 +51,12 @@ pub enum Error {
     /// pdf-gfx stopped, and why.
     #[error(transparent)]
     Gfx(#[from] GfxError),
-    /// An object pdf-gfx was told is damaged, the first, which it read as
-    /// none: content that draws forms ([`Forms::Descend`], and
+    /// An object pdf-gfx was told is damaged, or a form whose stream the
+    /// file broke, the first, which it read as none: content that draws forms ([`Forms::Descend`], and
     /// [`encode`]) is read through no damaged object. Never where each
     /// form is judged on its own ([`Forms::Skip`]).
     #[error(
-        "object {} {} R is damaged, and content that draws forms is read through no damaged object",
+        "object {} {} R doesn't read, and content that draws forms is read through no such object",
         .0.number, .0.generation
     )]
     Damaged(ObjectId),
@@ -129,8 +130,10 @@ pub fn encode<R: ReadObjects + ?Sized>(
 }
 
 /// sheaf's rule for an object that doesn't read where forms are drawn:
-/// the first that pdf-gfx is told is damaged ([`Fault::Damaged`]) is kept,
-/// and fails what was read ([`FailClosed::failed`]). It wants every fault,
+/// the first that pdf-gfx is told is damaged ([`Fault::Damaged`]), or the
+/// first form it goes without since its stream doesn't read
+/// ([`Fault::FormUnread`]), is kept, and fails what was read
+/// ([`FailClosed::failed`]). It wants every fault,
 /// as a sink that counts them does, so pdf-gfx looks up what it looks up
 /// only for a sink (named color spaces and patterns) and reads the same.
 #[derive(Debug, Default)]
@@ -140,7 +143,7 @@ struct FailClosed {
 
 impl Sink<Fault> for FailClosed {
     fn fault(&mut self, _: Place, fault: Fault) {
-        if let Fault::Damaged { id } = fault {
+        if let Fault::Damaged { id } | Fault::FormUnread { form: id, .. } = fault {
             self.damaged.get_or_insert(id);
         }
     }
