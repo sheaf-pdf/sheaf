@@ -363,6 +363,12 @@ pub struct RenderRequest {
 pub struct Rendered {
     pub request: RenderRequest,
     pub raster: Raster,
+    /// Whether the engine says the picture isn't all of the page: something
+    /// of it substituted, simplified or skipped
+    /// ([`EngineDoc::draw_telling`]). Who decides something of the document
+    /// by the picture (a page is blank) reads it first. PDFium says nothing
+    /// of the kind, so under it this is never set.
+    pub approximated: bool,
     pub render_time: std::time::Duration,
 }
 

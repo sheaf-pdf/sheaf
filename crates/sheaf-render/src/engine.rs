@@ -38,7 +38,8 @@ impl RenderEngine {
     /// Each of them, the default first.
     pub const ALL: [RenderEngine; 2] = [RenderEngine::Pdfium, RenderEngine::Rust];
 
-    /// What a message calls it.
+    /// What a message calls it, mid-sentence: every message that names an
+    /// engine names it so. (Its `Display` is the setting's word.)
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -56,11 +57,15 @@ impl RenderEngine {
         })
     }
 
-    /// The longest side, in pixels, it's asked to draw in a call. PDFium has
-    /// no cap on a side alone. The pure-Rust engine refuses one past 65,535,
-    /// and near that can fail: its rasterizer (vello 0.4) rounds a side, and
-    /// what's drawn past it, up to whole cells in 16 bits. Half of it is
-    /// clear of any rounding, and only a picture no screen shows is cut.
+    /// The longest side, in pixels, it's asked to draw in a call. PDFium is
+    /// given no cap on a side, as it never was: its parts are cut by their
+    /// pixels alone, and it fills a longer side whole, which is all that's
+    /// held of one (`tests/pixel_format.rs`); a stroke it stops at pixel
+    /// 32,000 of a call's side, and no cap here mends that yet. The pure-Rust
+    /// engine refuses a side past 65,535, and near that can fail: its
+    /// rasterizer (vello 0.4) rounds a side, and what's drawn past it, up to
+    /// whole cells in 16 bits. Half of it is clear of any rounding, and only
+    /// a picture no screen shows is cut.
     const fn longest_side(self) -> u32 {
         match self {
             RenderEngine::Pdfium => u32::MAX,
@@ -201,14 +206,15 @@ impl EngineDoc {
         format: PixelFormat,
         draw: Draw,
     ) -> Result<Raster> {
-        Ok(self.pages().draw(page, || Ok(size), job, format, draw)?.0)
+        Ok(self.draw_telling(page, size, job, format, draw)?.0)
     }
 
     /// [`draw`](Self::draw), and whether the engine says it drew the page
     /// approximately: something of it substituted, simplified or skipped
     /// (the family's `RenderSummary::approximated`, of any part). PDFium
-    /// says nothing of that, so never. For tests.
-    #[cfg(any(test, feature = "oracle"))]
+    /// says nothing of that, so never. What the pool draws by, so that who
+    /// judges a page by its picture knows the picture isn't all of it
+    /// ([`Rendered::approximated`](crate::Rendered::approximated)).
     pub fn draw_telling(
         &self,
         page: PageIndex,
@@ -263,15 +269,30 @@ impl Pages<'_> {
         Ok(raster)
     }
 
+    /// The byte order the engine is asked for a picture wanted in `format`.
+    /// PDFium is asked for BGRA, its bitmaps' own order, whatever is wanted,
+    /// and sheaf reorders the bytes, as it always has: PDFium's other order
+    /// is a flag of its draw, which sheaf's draws have never set. The
+    /// pure-Rust engine writes either order from a buffer of its own, so
+    /// it's asked for the one that's wanted.
+    fn asked(self, format: PixelFormat) -> raster::PixelFormat {
+        match (self.engine, format) {
+            (RenderEngine::Rust, PixelFormat::Rgba) => raster::PixelFormat::Rgba8,
+            (RenderEngine::Pdfium, _) | (_, PixelFormat::Bgra) => raster::PixelFormat::Bgra8,
+        }
+    }
+
     /// `tile` of page `page` drawn by the family's engine, with what `draw`
     /// asks beside its content, over `background` (RGBA), in `format`, and
     /// whether the engine drew any of it approximately; one larger than the
     /// family draws in a call, a part at a time ([`parts`]), a slanted
     /// edge's pixels then a step or so off one draw's, as any tile's are.
-    /// Both engines draw BGRA, as PDFium always has for sheaf, and RGBA is
-    /// that with B and R swapped. The other options are the family's
-    /// defaults: no print quality and every smoothing on, which set the
-    /// PDFium flags pdfium-render sets by default, as sheaf's own draws did.
+    /// PDFium draws BGRA, as it always has for sheaf, and RGBA is that with
+    /// B and R swapped here; the pure-Rust engine is asked for the order
+    /// that's wanted ([`asked`](Self::asked)). The other options are the
+    /// family's defaults: no print quality and every smoothing on, which set
+    /// the PDFium flags pdfium-render sets by default, as sheaf's own draws
+    /// did.
     fn drawn(
         self,
         page: PageIndex,
@@ -288,11 +309,12 @@ impl Pages<'_> {
                 self.engine.name()
             );
         }
+        let asked = self.asked(format);
         let mut approximated = false;
         let mut part = |part| -> Result<Vec<u8>> {
             let mut opts = RenderOpts::with_viewport(tile.viewport(part));
             opts.background = Some(background);
-            opts.format = raster::PixelFormat::Bgra8;
+            opts.format = asked;
             opts.draw = raster::Draw::new(draw.annots, draw.forms);
             let (pixmap, summary) = self.doc.render_page(page.0 as usize, &opts)?;
             approximated |= summary.approximated;
@@ -314,7 +336,7 @@ impl Pages<'_> {
             }
             data
         };
-        if format == PixelFormat::Rgba {
+        if format == PixelFormat::Rgba && asked == raster::PixelFormat::Bgra8 {
             for px in data.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
@@ -399,7 +421,7 @@ pub(crate) fn loaded<T>(
 ) -> Result<T> {
     doc.map_err(|err| match err {
         BackendError::Locked | BackendError::Refused { .. } => err.into(),
-        err => anyhow::Error::new(err).context(format!("{engine} loading")),
+        err => anyhow::Error::new(err).context(format!("{} loading", engine.name())),
     })
 }
 
@@ -440,8 +462,7 @@ impl Pictures {
     }
 
     /// [`draw`](Self::draw), and whether the engine drew the page
-    /// approximately ([`EngineDoc::draw_telling`]). For tests.
-    #[cfg(any(test, feature = "oracle"))]
+    /// approximately ([`EngineDoc::draw_telling`]).
     pub fn draw_telling(
         &self,
         page: u32,
@@ -491,7 +512,8 @@ mod tests {
             assert_eq!(locked.chain().count(), 1);
             let other = failed(BackendError::custom(std::io::Error::other("a cap")));
             assert!(!crate::is_locked(&other) && !crate::is_refused(&other));
-            assert_eq!(format!("{other:#}"), format!("{engine} loading: a cap"));
+            let name = engine.name();
+            assert_eq!(format!("{other:#}"), format!("{name} loading: a cap"));
         }
     }
 

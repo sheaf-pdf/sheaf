@@ -251,14 +251,26 @@ pub struct Owner(u64);
 /// The pool's worker, and the engines it holds. Cheap to clone; the worker
 /// ends when the last clone is dropped.
 pub struct EnginePool<K> {
+    engine: RenderEngine,
     tx: mpsc::Sender<Msg<K>>,
 }
 
 impl<K> Clone for EnginePool<K> {
     fn clone(&self) -> Self {
         EnginePool {
+            engine: self.engine,
             tx: self.tx.clone(),
         }
+    }
+}
+
+impl<K> EnginePool<K> {
+    /// The engine every one of its documents is open in: what it was
+    /// started with. Who draws beside the pool (an export, a print, a
+    /// stamp's picture) or says which engine drew asks the pool it draws
+    /// through, so a program has one answer.
+    pub fn engine(&self) -> RenderEngine {
+        self.engine
     }
 }
 
@@ -358,7 +370,7 @@ impl<K: Clone + Eq + Hash + Send + 'static> EnginePool<K> {
             .name("sheaf-render".into())
             .spawn(move || Worker::new(engine).run(rx))
             .context("spawning the render thread")?;
-        Ok(EnginePool { tx })
+        Ok(EnginePool { engine, tx })
     }
 
     /// A new owner of pins.
@@ -490,14 +502,16 @@ struct Drawn<K> {
     engine: K,
     budget: Budget,
     request: RenderRequest,
-    raster: Result<Raster>,
+    /// The picture, and whether its engine says it's approximate.
+    raster: Result<(Raster, bool)>,
     render_time: Duration,
 }
 
 impl<K> Drawing<K> {
     fn draw(self) -> Drawn<K> {
         let t = Instant::now();
-        let raster = (self.doc).draw(self.page, self.size, self.job, self.format, self.draw);
+        let raster =
+            (self.doc).draw_telling(self.page, self.size, self.job, self.format, self.draw);
         Drawn {
             engine: self.engine,
             budget: self.budget,
@@ -768,9 +782,11 @@ impl<K: Clone + Eq + Hash + Send + 'static> Worker<K> {
             slot.pages.insert(drawn.request.page.0);
             self.settle(drawn.budget);
         }
+        let (raster, approximated) = drawn.raster?;
         Ok(Rendered {
             request: drawn.request,
-            raster: drawn.raster?,
+            raster,
+            approximated,
             render_time: drawn.render_time,
         })
     }

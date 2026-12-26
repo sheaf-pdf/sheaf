@@ -21,9 +21,12 @@
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
+use sheaf_doc::Store;
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
+use sheaf_doc::store::BlobKind;
 use sheaf_edit::{PageSize, Rotation};
 use sheaf_image::raster::{PixelFormat, Raster};
+use sheaf_render::pdfium::PdfiumEngine;
 use sheaf_render::{Draw, EngineDoc, Job, PageIndex, RenderEngine};
 
 /// The size of [`page_drawing`]'s page.
@@ -69,6 +72,23 @@ fn page_of(width: Object, height: Object, content: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
     bytes
+}
+
+/// The size of the first page of the file in `bytes` as PDFium reads it
+/// (the tests' typed engine) and as sheaf does, which is the size the
+/// product draws a page at.
+fn sizes_read(bytes: &[u8]) -> (PageSize, PageSize) {
+    let pdfium = PdfiumEngine::open_bytes(bytes.into(), None).unwrap();
+    let src = Store::new().open(bytes.into(), BlobKind::stamp()).unwrap();
+    (pdfium.page_size(PageIndex(0)).unwrap(), src.page_size(0))
+}
+
+/// The size these cases hand both engines for [`page_drawing`]'s page is
+/// the page's own: what PDFium reads of the file, and what sheaf does.
+#[test]
+fn the_size_handed_over_is_the_one_read_of_the_file() {
+    let (by_pdfium, by_sheaf) = sizes_read(&red_page());
+    assert_eq!((by_pdfium, by_sheaf), (SQUARE, SQUARE));
 }
 
 #[test]
@@ -341,6 +361,15 @@ fn a_page_under_a_point_wide_draws_whole_however_high_it_comes_out() {
         width: 0.4,
         height: 612.0,
     };
+    // The page's size as PDFium reads it of the file, and as sheaf does,
+    // which is what the product hands an engine.
+    let (by_pdfium, by_sheaf) = sizes_read(&narrow);
+    for read in [by_pdfium, by_sheaf] {
+        assert!(
+            (read.width - 0.4).abs() < 1e-6 && read.height == 612.0,
+            "{read:?}"
+        );
+    }
     let whole = |width, rotation| Job::Page { width, rotation };
     for engine in RenderEngine::ALL {
         let doc = opened(engine, narrow.clone());

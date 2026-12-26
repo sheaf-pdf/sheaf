@@ -374,6 +374,26 @@ fn a_batch_draws_as_many_at_once_as_the_pool_is_wide() {
     }
 }
 
+/// A render's answer carries what its engine said of the picture: the
+/// pure-Rust engine draws a page whose font isn't embedded approximately,
+/// in outlines of its own, and a page of a picture alone as it's written;
+/// PDFium says nothing of the kind, so its answer never says so. And a pool
+/// says which engine it draws in, every clone of it.
+#[test]
+fn a_render_says_whether_its_engine_drew_the_page_approximately() {
+    let (text, picture) = (pdf(1), scans(1));
+    for (engine, of_text) in [(RenderEngine::Pdfium, false), (RenderEngine::Rust, true)] {
+        let pool = Pool::new(engine);
+        assert_eq!(pool.pool.engine(), engine);
+        assert_eq!(pool.pool.clone().engine(), engine);
+        let drawn = |key, bytes| pool.draw(pool.target(key, bytes, false, Budget::Screen), 0, 40);
+        assert_eq!(drawn(0, &text).approximated, of_text, "{engine}: text");
+        assert!(!drawn(1, &picture).approximated, "{engine}: a picture");
+        // The same again, from an engine that's open.
+        assert_eq!(drawn(0, &text).approximated, of_text, "{engine}: text");
+    }
+}
+
 /// The threads a batch is drawn on under the pure-Rust engine end with it:
 /// what was asked answered, the pool is one thread, the worker, as it is
 /// under PDFium.

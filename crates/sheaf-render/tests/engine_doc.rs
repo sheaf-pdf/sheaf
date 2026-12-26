@@ -153,6 +153,36 @@ fn pictures_are_drawn_by_the_engine_they_are_asked_of() {
     assert!(!same(&pictures[0], &pictures[1]));
 }
 
+/// A picture asked for as RGBA is the one asked for as BGRA with each
+/// pixel's first and third bytes changed over, to the byte, under each
+/// engine and whatever is drawn: a page's text and its smoothed edges, a
+/// turned tile, with and without its annotations and widgets. PDFium draws
+/// BGRA and sheaf reorders it; the pure-Rust engine writes either order
+/// itself, and the two must be one picture.
+#[test]
+fn rgba_is_bgra_reordered_to_the_byte_under_each_engine() {
+    let bytes = annotated();
+    for engine in RenderEngine::ALL {
+        let doc = opened(engine, &bytes, None);
+        for job in jobs() {
+            for draw in every_draw() {
+                let what = format!("{engine}: {job:?}, {draw:?}");
+                let of = |format| doc.draw(PageIndex(0), LETTER, job, format, draw).unwrap();
+                let (rgba, mut bgra) = (of(PixelFormat::Rgba), of(PixelFormat::Bgra));
+                assert_eq!((rgba.format, bgra.format), (FORMATS[1], FORMATS[0]));
+                // The other tool's square is orange, so its order shows.
+                let colored = rgba.data.chunks(4).any(|px| px[0] != px[2]);
+                assert!(colored || !draw.annots, "{what}: no color");
+                for px in bgra.data.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                }
+                assert_eq!((rgba.width, rgba.height), (bgra.width, bgra.height));
+                assert!(rgba.data == bgra.data, "{what}");
+            }
+        }
+    }
+}
+
 /// The pure-Rust engine says a page was drawn approximately where it draws a
 /// font that isn't embedded in outlines of its own, and not of a page it
 /// draws as it's written; PDFium says nothing of it.
