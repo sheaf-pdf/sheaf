@@ -39,7 +39,7 @@ impl crate::docview::DocView {
             markup: spec.markup,
             dpi: spec.dpi,
             format: spec.format,
-            engine: crate::prefs::render_engine(),
+            engine: doc.views.pool().engine(),
             dir: PathBuf::new(),
             stem: self.stem(),
         })

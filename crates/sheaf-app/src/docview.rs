@@ -598,22 +598,24 @@ impl Doc {
 
 /// The process's engine pool (M10.5 §10.3): every document's pages render
 /// on its one worker, started with the first document, in the engine the
-/// settings chose as sheaf started.
+/// settings chose as sheaf started. It is who says which engine the process
+/// draws in ([`EnginePool::engine`]): an export, a print and a stamp's
+/// picture, which open an engine of their own, ask it.
 pub(crate) fn engines() -> EnginePool<EngineKey> {
     static POOL: OnceLock<EnginePool<EngineKey>> = OnceLock::new();
     let pool = POOL.get_or_init(|| {
-        EnginePool::new(crate::prefs::render_engine()).expect("the render thread starts")
+        EnginePool::new(crate::prefs::engine_at_start()).expect("the render thread starts")
     });
     pool.clone()
 }
 
-/// What a document's notice says where `engine` refused its file.
+/// What a document's notice says where `engine` refused its file: the
+/// engine by its name, which starts the sentence.
 fn refused(engine: RenderEngine) -> String {
-    let who = match engine {
-        RenderEngine::Pdfium => "PDFium",
-        RenderEngine::Rust => "The pure-Rust engine",
-    };
-    format!("{who} can't read this file as saved, so its pages are drawn from sheaf's copy")
+    let name = engine.name();
+    let (first, rest) = name.split_at(name.chars().next().map_or(0, char::len_utf8));
+    let first = first.to_uppercase();
+    format!("{first}{rest} can't read this file as saved, so its pages are drawn from sheaf's copy")
 }
 
 /// What one surface showing a document (a pane, the thumbnail strip)
@@ -1403,6 +1405,7 @@ impl DocView {
         };
         let primary = doc.model.primary().id();
         let target = doc.views.base(doc.model.primary(), Budget::Screen);
+        let engine = doc.views.pool().engine();
         let rx = doc.views.pool().open(target);
         let (timing, launched, asked) = (self.timing, self.launched, Instant::now());
         cx.spawn(async move |this, cx| {
@@ -1424,9 +1427,7 @@ impl DocView {
                             );
                         }
                     }
-                    Err(e) if is_refused(&e) => {
-                        doc.notice = Some(refused(crate::prefs::render_engine()))
-                    }
+                    Err(e) if is_refused(&e) => doc.notice = Some(refused(engine)),
                     Err(e) => doc.notice = Some(format!("The pages can't be drawn: {e:#}")),
                 }
                 cx.notify();
@@ -4241,7 +4242,7 @@ impl DocView {
 /// there, so no file is written (M10.5 §10.6). What the spooler said.
 fn send_print(from: ExportFrom, req: &crate::print_dialog::PrintRequest) -> anyhow::Result<String> {
     let bytes = sheaf_doc::export::printed(from, &req.pages, req.markup, &sheaf_ops::NoProgress)?;
-    sheaf_print::submit(&req.job, bytes.into(), crate::prefs::render_engine())
+    sheaf_print::submit(&req.job, bytes.into(), engines().engine())
 }
 
 /// Whether opening failed for a wrong or missing password, as the source's
@@ -8819,11 +8820,30 @@ mod tests {
         assert!(ran.load(Ordering::Relaxed));
     }
 
+    /// The notice of a file an engine refuses names the engine by its one
+    /// name, PDFium's in the words it always had.
+    #[test]
+    fn a_refused_files_notice_names_its_engine() {
+        assert_eq!(
+            refused(RenderEngine::Pdfium),
+            "PDFium can't read this file as saved, so its pages are drawn from sheaf's copy"
+        );
+        assert_eq!(
+            refused(RenderEngine::Rust),
+            "The pure-Rust engine can't read this file as saved, so its pages are drawn from \
+             sheaf's copy"
+        );
+        for engine in RenderEngine::ALL {
+            assert!(refused(engine)[1..].starts_with(&engine.name()[1..]));
+        }
+    }
+
     /// `[render] engine` is the engine the app draws in, read once: in a
     /// process of its own for each engine, started on a settings file that
     /// names it, the pool draws a page as wide as that engine's does and
     /// File > Export Pages' job exports one in it; and the file naming the
-    /// other from then on changes neither. The two engines' files are of
+    /// other from then on changes neither, nor the engine the preferences
+    /// name, which is the one sheaf draws in. The two engines' files are of
     /// one size and not the same picture (Helvetica isn't embedded, so each
     /// has its own), so each drew its own.
     #[test]
@@ -8867,15 +8887,16 @@ mod tests {
             let ran = ran.clone();
             move |cx| {
                 prefs::init(cx);
-                assert_eq!(prefs::render_engine(), engine);
+                assert_eq!(prefs::get(cx).render.engine, engine);
                 let other = match engine {
                     RenderEngine::Pdfium => RenderEngine::Rust,
                     RenderEngine::Rust => RenderEngine::Pdfium,
                 };
                 settings(&config, other);
                 prefs::reload_if_changed(cx);
-                assert_eq!(prefs::get(cx).render.engine, other);
-                assert_eq!(prefs::render_engine(), engine);
+                assert_eq!(sheaf_ops::prefs::load().0.render.engine, other);
+                assert_eq!(prefs::get(cx).render.engine, engine);
+                assert_eq!(engines().engine(), engine);
                 let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
                 let width = match engine {
                     RenderEngine::Pdfium => 1,

@@ -44,15 +44,18 @@ fn read() -> (Prefs, Vec<Problem>) {
     (p, problems)
 }
 
-/// What `[render]` said as sheaf started ([`init`]).
+/// What `[render] engine` said as sheaf started ([`init`]), or the default
+/// where it was asked for first ([`engine_at_start`]): one answer a process.
 static ENGINE: OnceLock<RenderEngine> = OnceLock::new();
 
-/// The engine the process draws in, all of it: the pool, exports, printing
-/// and stamps' pictures. It's `[render] engine` as [`init`] read it, whatever
-/// the file says since: the pool is the process's, and its documents are
-/// open in one engine. PDFium where nothing was read.
-pub fn render_engine() -> RenderEngine {
-    ENGINE.get().copied().unwrap_or_default()
+/// The engine the process's pool starts in, and nothing else asks this: the
+/// pool says which engine sheaf draws in from then on
+/// (`docview::engines().engine()`), to exports, printing and stamps'
+/// pictures too. It's `[render] engine` as [`init`] read it; asked before
+/// anything was read (a test's pool), it's the default, PDFium, and stays
+/// so.
+pub(crate) fn engine_at_start() -> RenderEngine {
+    *ENGINE.get_or_init(RenderEngine::default)
 }
 
 pub fn init(cx: &mut App) {
@@ -61,13 +64,22 @@ pub fn init(cx: &mut App) {
     for e in &problems {
         eprintln!("{}: {e}", prefs::FILE);
     }
-    ENGINE.get_or_init(|| p.render.engine);
     cx.set_global(Shared {
-        prefs: Arc::new(p),
+        prefs: Arc::new(in_use(p)),
         problems,
         dismissed: false,
         stamp,
     });
+}
+
+/// `read`, the settings file's preferences, as sheaf runs under them: the
+/// engine is the one it started with, whatever the file says since, the
+/// pool's documents being open in it and the key taking effect at the next
+/// start. So the preferences never name an engine sheaf isn't drawing in.
+/// The first read fixes it.
+fn in_use(mut read: Prefs) -> Prefs {
+    read.render.engine = *ENGINE.get_or_init(|| read.render.engine);
+    read
 }
 
 /// The current preferences. A job keeps the `Arc` it started with.
@@ -95,7 +107,7 @@ pub fn reload_if_changed(cx: &mut App) {
     let (p, problems) = read();
     let broken = problems.iter().any(|p| p.whole_file);
     if !broken {
-        shared.prefs = Arc::new(p);
+        shared.prefs = Arc::new(in_use(p));
     }
     shared.problems = problems;
     shared.dismissed = false;

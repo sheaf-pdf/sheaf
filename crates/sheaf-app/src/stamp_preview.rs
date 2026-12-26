@@ -103,7 +103,7 @@ pub fn make_wanted(cx: &mut gpui::App) {
     if wanted.is_empty() {
         return;
     }
-    let engine = crate::prefs::render_engine();
+    let engine = crate::docview::engines().engine();
     let task = cx.background_executor().spawn(async move {
         wanted
             .into_iter()
