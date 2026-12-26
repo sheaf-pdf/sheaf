@@ -12,6 +12,7 @@ use sheaf_ops::session::Session;
 use sheaf_ops::views::Views;
 
 use crate::decide::Decisions;
+use crate::renderer::RendererArg;
 
 #[derive(Args)]
 #[command(about = "Remove blank pages from a PDF")]
@@ -43,6 +44,8 @@ pub struct BlanksArgs {
     /// Replace files that are already there.
     #[arg(long)]
     force: bool,
+    #[command(flatten)]
+    renderer: RendererArg,
     #[command(flatten)]
     decisions: Decisions,
 }
@@ -87,7 +90,7 @@ pub fn run(args: BlanksArgs, quiet: bool) -> anyhow::Result<()> {
         },
         keep_intentional: args.keep_intentional,
     };
-    let views = Views::start()?;
+    let views = Views::start(args.renderer.engine)?;
     let found = crate::progress::run("looking", quiet, |p| {
         sheaf_ops::blank::find(&snap, &views, pages.as_deref(), params, p)
     })?;

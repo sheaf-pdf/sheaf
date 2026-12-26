@@ -51,7 +51,7 @@ use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{EngineInfo, EngineKind, InputKind, OcrEngine, OcrImage, OcrWord};
 use sheaf_ops::views::Views;
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Draw, Job, PageIndex};
+use sheaf_render::{Draw, Job, PageIndex, RenderEngine};
 
 /// Half of a row's inside, in pixels.
 pub const HALF_A_ROW: usize = 196 * 26 / 2;
@@ -704,7 +704,7 @@ pub fn file(n: usize, kind: XrefKind) -> Vec<u8> {
 
 /// A document's views, drawn by a pool of the test's own.
 pub fn views() -> Views {
-    Views::start().unwrap()
+    Views::start(RenderEngine::Pdfium).unwrap()
 }
 
 /// How page `page` of `st`'s text under `inputs` differs between what it's

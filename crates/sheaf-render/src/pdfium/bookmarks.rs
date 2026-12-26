@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use std::sync::Arc;
+
 use sheaf_doc::forms::corpus::{Corpus, Entry, each_entry};
 use sheaf_doc::pdf::{Document as Pdf, Object, Stream, dictionary};
 use sheaf_doc::store::BlobKind;

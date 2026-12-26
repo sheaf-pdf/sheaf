@@ -83,7 +83,9 @@ new=
 trap 'rm -rf "$work"; [[ -z "$new" ]] || rm -f "$new"' EXIT
 
 echo "fetching $url"
-curl -fsSL "$url" -o "$work/pdfium.tgz"
+# A server too busy to answer (GitHub's 503s) is asked again, for up to about
+# a minute; a build that isn't there (404) fails at once.
+curl -fsSL --retry 6 --retry-connrefused "$url" -o "$work/pdfium.tgz"
 got=$(sha256 "$work/pdfium.tgz")
 if [[ -z "$want" ]]; then
   echo "warning: chromium/${PDFIUM_BUILD} has no digest here: fetched unverified (sha256 $got; PDFIUM_SHA256=<hex> holds it to one)" >&2

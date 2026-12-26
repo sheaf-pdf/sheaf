@@ -151,7 +151,8 @@ status.
   them), inspect, combine, split, export, scan, images to PDF, remove
   blanks, comments and form check. See [docs/cli.md](docs/cli.md).
 - **Keyboard and settings.** A command palette, your own key bindings, and
-  a settings file. See [docs/configuration.md](docs/configuration.md).
+  a settings file. Pages are drawn by PDFium, or by a pure-Rust engine you
+  can try with a setting. See [docs/configuration.md](docs/configuration.md).
 
 Not yet: filling form fields in the app, creating them, redaction,
 setting passwords, digital signatures, editing page text and images,

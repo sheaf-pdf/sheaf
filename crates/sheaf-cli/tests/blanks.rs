@@ -155,3 +155,44 @@ fn removes_blanks_and_keeps_the_rejects() {
     assert_eq!(Pdf::load(&kept).unwrap().get_pages().len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Drawn in the pure-Rust engine, the same pages of this file are found,
+/// for the same reasons, and the same go: what `--renderer pdfium` and no
+/// flag print. That's of this file, whose one stroke is two points wide, and
+/// not of every file: the pages are judged by the engine's picture, and
+/// sheaf-ops' `tests/blank.rs` holds where the two engines' differ.
+#[test]
+fn the_same_blanks_are_found_in_either_engine() {
+    let dir = std::env::temp_dir().join(format!("sheaf-cli-renderer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = mixed(&dir);
+    let input = input.to_str().unwrap();
+    let found = |flag: &[&str], kept: &str| {
+        let kept = dir.join(kept);
+        let mut args = vec!["remove-blanks", "-q", input, "-o", kept.to_str().unwrap()];
+        args.extend(flag);
+        let run = sheaf(&args);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{said}");
+        assert_eq!(Pdf::load(&kept).unwrap().get_pages().len(), 3);
+        // Page, why and whether it goes; a nearly blank page's ink, a
+        // share of the pixels, is each engine's own.
+        let listed = String::from_utf8(run.stdout).unwrap();
+        let line = |l: &str| {
+            let (l, end) = (
+                l.split(" (").next().unwrap(),
+                l.rsplit('\t').next().unwrap(),
+            );
+            format!("{l} {end}")
+        };
+        listed.lines().map(line).collect::<Vec<_>>()
+    };
+    let pdfium = found(&[], "default.pdf");
+    assert_eq!(pdfium.len(), 4, "{pdfium:?}");
+    assert_eq!(found(&["--renderer", "pdfium"], "pdfium.pdf"), pdfium);
+    assert_eq!(found(&["--renderer", "rust"], "rust.pdf"), pdfium);
+    let run = sheaf(&["remove-blanks", input, "--renderer", "nope"]);
+    assert_eq!(run.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

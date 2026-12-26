@@ -19,8 +19,10 @@
 //!   the date a mark is made at, name and number trees, the page tree's
 //!   walk and what a file's XMP claims it conforms to.
 //! - Pages drawn, with the `render` feature (`render`: `pdfs`' backend
-//!   trait and its PDFium adapter, and `pdf-raster`'s options and pixmaps,
-//!   M18 slice 25).
+//!   traits, its PDFium adapter and its pure-Rust backend, and
+//!   `pdf-raster`'s options and pixmaps, M18 slices 25 and 28), and, for
+//!   tests, two pictures scored against each other, with the `rubric`
+//!   feature (`render::rubric`: `pdf-raster-oracle`'s).
 //! - Where the family's readers tell what they read past ([`fault`]).
 
 pub mod annots;

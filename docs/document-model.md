@@ -4367,7 +4367,7 @@ not by what the overlay writes: `PageView.annots` is PDFium's
 form's widgets, which PDFium draws only that way, slice 2), and a render
 without widgets goes by a matrix that places the page where the
 `FFLDraw` path does, from PDFium's own size of it, at every rotation and
-for tiles (`PdfiumEngine::draw(page, size, job, format, Draw)`, which the
+for tiles (`EngineDoc::draw(page, size, job, format, Draw)`, which the
 PDF family's PDFium adapter draws since M18 slice 25). Placed alike, the
 two are not always drawn alike: PDFium's two calls may draw the same
 content otherwise. Per-id hiding and
@@ -4617,13 +4617,15 @@ its worker, so a group's assembly delays other renders by its time.
 ### The engine pool
 
 `EnginePool<K>` (sheaf-render) is one worker thread (`sheaf-render`) for
-every engine of every document: the app makes one for the process
-(`docview::engines()`), and each document's `Views` (sheaf-ops) pairs it
-with that document's realizer. A request names its engine and how to
-open it (`Target { engine, open: Opener, budget }`): the opener gives the
+every engine of every document, all PDFium's or all the pure-Rust
+engine's (`EnginePool::new(engine)`, M18 slice 28): the app makes one for
+the process (`docview::engines()`), and each document's `Views`
+(sheaf-ops) pairs it with that document's realizer. A request names its
+engine and how to open it (`Target { engine, open: Opener, budget }`):
+the opener gives the
 engine's segments and password (a source's bytes; the bytes and a section
 after them; or a file of its own), read as one file across the segments'
-boundary by `PdfiumEngine::open_segments`, with no copy (the PDF family's
+boundary by `EngineDoc::open_segments`, with no copy (the PDF family's
 `Segments`, a `ByteSource` over the buffers, since M18 slice 25; sheaf's
 own `Read + Seek` before, slice 2); `Opener::base` or
 `overlay` says whether it's a base engine; and its probe says whether the
@@ -4651,6 +4653,16 @@ opener, a fallback or a render that panics (a
 malformed file) fails its own request with why, as an engine that
 doesn't open does, and the worker serves every other.
 
+A render is prepared (its engine, or its fallback's, found or opened),
+drawn and finished (its page noted, the budgets settled), and only the
+draw touches nothing of the pool's. PDFium draws one page at a time in
+the whole process, so its pool does all three on the worker, a render
+after another. The pure-Rust engine has no such lock: a batch's draws go
+to threads of their own (`sheaf-render-1` and on), as many at once as the
+machine has cores and at most 4 (`DRAW_THREADS`), in the batch's order;
+the worker prepares and finishes each, and the threads end with the
+batch. An engine closed while a draw uses it lives until the draw ends.
+
 - **Pinned** engines are each pane's, the thumbnail strip's and print
   preview's visible ones (`docview::Pins`, which tells the pool only
   when its set changes and unpins when dropped; the strip unpins while
@@ -4675,8 +4687,9 @@ doesn't open does, and the worker serves every other.
   the screen's does: held to 32 MB, a base engine opened again every
   ~380 pages (19 times in Find Blank Pages over the synthetic 7k, 6
   once they grew).
-- **Weights** are an estimate, since PDFium reports none: 4 MiB an engine
-  (`OPEN_BYTES`, slice 2's scoped engines measured 0.8–3.6 MB open), 75 KiB
+- **Weights** are an estimate, since PDFium reports none, and the same
+  under either engine: 4 MiB an engine (`OPEN_BYTES`, slice 2's scoped
+  engines measured 0.8–3.6 MB open), 75 KiB
   a page loaded (`PAGE_BYTES`, the scanned's 74 KB a page) and the bytes of
   the segments only that engine holds (a section, a file of its own). The
   heavy's base engine holds about 35 MB once its form has loaded, against
@@ -5036,12 +5049,13 @@ selection and plugin text read its pages as any other's.
 
 The print file (`save::print_pdf`; from slice 19 the Print preset,
 `export::printed`) is made in memory and handed to the spooler from
-there (`sheaf_print::submit(job, Arc<[u8]>)`): CUPS runs `lp <options>
--`, reading the job on its stdin from a thread of its own while `lp`'s
-output is read (a failed `lp` says why first; a write that fails after
-`lp` succeeded fails the job), and GDI opens the bytes with
-`PdfiumEngine::open_bytes`, each page placed by the size sheaf reads of
-it (`export::read_printed`, M18 slice 27). That was
+there (`sheaf_print::submit(job, Arc<[u8]>, engine)`): CUPS runs `lp
+<options> -`, reading the job on its stdin from a thread of its own while
+`lp`'s output is read (a failed `lp` says why first; a write that fails
+after `lp` succeeded fails the job), and draws the pages itself, so the
+engine isn't asked; GDI opens the bytes with `Pictures::of` in `engine`,
+the one the app draws in (M18 slice 28), each page placed by the size sheaf
+reads of it (`export::read_printed`, M18 slice 27). That was
 `PdfiumEngine::open(path)`'s last use, and it's gone: PDFium opens only bytes. Print preview draws through
 the views (slice 13), and image export (PNG, TIFF) renders the print
 file's bytes on an engine of its own, already in memory before this

@@ -24,6 +24,7 @@ mod images;
 mod inspect;
 mod names;
 mod progress;
+mod renderer;
 mod scan;
 mod split;
 

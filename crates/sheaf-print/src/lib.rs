@@ -4,8 +4,8 @@
 //!
 //! - Linux and macOS: CUPS, through `lpstat`, `lpoptions` and `lp`, which
 //!   reads the job on its stdin.
-//! - Windows: GDI, with PDFium rasterizing each page at the printer's
-//!   resolution, the job opened from memory.
+//! - Windows: GDI, with the caller's engine ([`RenderEngine`]) rasterizing
+//!   each page at the printer's resolution, the job opened from memory.
 //!
 //! The PDF a job prints is made by the caller, the print export
 //! (`sheaf_doc::export::printed`), at the page's own size, in memory, and
@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use sheaf_render::RenderEngine;
 
 #[cfg(unix)]
 mod cups;
@@ -167,15 +168,19 @@ pub fn printers() -> Result<Vec<Printer>> {
 }
 
 /// Send the PDF `pdf` to the printer from memory. Blocks until the spooler
-/// has it; returns what it said (a CUPS request id, for one).
-pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
+/// has it; returns what it said (a CUPS request id, for one). `engine`
+/// draws the pages where sheaf does, on Windows; CUPS draws the PDF itself.
+pub fn submit(job: &JobSettings, pdf: Arc<[u8]>, engine: RenderEngine) -> Result<String> {
     #[cfg(unix)]
-    return cups::submit(job, pdf);
+    {
+        let _ = engine;
+        cups::submit(job, pdf)
+    }
     #[cfg(windows)]
-    return gdi::submit(job, pdf);
+    return gdi::submit(job, pdf, engine);
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (job, pdf);
+        let _ = (job, pdf, engine);
         anyhow::bail!("printing isn't supported on this system")
     }
 }

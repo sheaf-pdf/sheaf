@@ -751,7 +751,7 @@ mod tests {
     use sheaf_doc::{Actor, PageId};
     use sheaf_image::raster::Raster;
     use sheaf_ops::views::Views;
-    use sheaf_render::EnginePool;
+    use sheaf_render::{EnginePool, RenderEngine};
 
     /// `bytes` opened as the file `name` in `dir`.
     fn opened(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Document {
@@ -781,7 +781,7 @@ mod tests {
         let headed = sheaf_doc::save::rewrite(&saved).unwrap();
         let doc = opened(dir.path(), "headed.pdf", &headed);
         let (now, page) = (doc.snapshot(), doc.page(0).unwrap());
-        let pool = EnginePool::new().unwrap();
+        let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
         let previewer = Previewer {
             store: doc.store().clone(),
             views: Views::new(pool.clone()),

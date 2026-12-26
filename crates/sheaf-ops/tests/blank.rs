@@ -3,7 +3,11 @@
 //! not yet saved leaves a blank page blank, recognized text not yet saved
 //! is the page's, and a source PDFium refuses is read through its groups,
 //! its blank pages found and removed, and OCR's check for pages that have
-//! text already reading them there too.
+//! text already reading them there too. Under the pure-Rust engine (M18
+//! slice 28) the same pages are found, a page the engine says it didn't
+//! draw whole is never one of them, and a page of nothing but lines far
+//! thinner than a pixel is, which PDFium's isn't: the one difference known,
+//! held here as it is.
 //!
 //! Needs libpdfium (`scripts/fetch-pdfium.sh`), like the app itself.
 
@@ -36,7 +40,7 @@ use sheaf_ops::session::Session;
 use sheaf_ops::text::Text;
 use sheaf_ops::views::{ViewPages, Views};
 use sheaf_render::pdfium::PdfiumEngine;
-use sheaf_render::{Budget, Job, PageIndex, is_refused};
+use sheaf_render::{Budget, Job, PageIndex, RenderEngine, is_refused};
 
 use common::Blind;
 
@@ -116,8 +120,74 @@ fn scratch(name: &str) -> PathBuf {
 /// The blank pages among `pages` of `doc` (none: every page), each read
 /// as views of the test's own draw it.
 fn found(doc: &Document, pages: Option<&[usize]>, params: BlankParams) -> Vec<Candidate> {
-    let views = Views::start().unwrap();
+    found_in(RenderEngine::Pdfium, doc, pages, params)
+}
+
+/// [`found`], the pages drawn in `engine`.
+fn found_in(
+    engine: RenderEngine,
+    doc: &Document,
+    pages: Option<&[usize]>,
+    params: BlankParams,
+) -> Vec<Candidate> {
+    let views = Views::start(engine).unwrap();
     sheaf_ops::blank::find(&doc.snapshot(), &views, pages, params, &NoProgress).unwrap()
+}
+
+/// A file of Letter pages, each with one of `contents` and `resources`.
+fn pages_of(contents: &[String], resources: impl Fn(&mut Pdf) -> Object) -> Vec<u8> {
+    let mut pdf = Pdf::with_version("1.5");
+    let pages_id = pdf.new_object_id();
+    let resources = resources(&mut pdf);
+    let kids: Vec<Object> = contents
+        .iter()
+        .map(|c| {
+            let content = pdf.add_object(Stream::new(dictionary! {}, c.clone().into_bytes()));
+            let page = dictionary! {
+                "Type" => Object::name("Page"), "Parent" => pages_id, "Contents" => content,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Resources" => resources.clone(),
+            };
+            pdf.add_object(page).into()
+        })
+        .collect();
+    let n = kids.len() as i64;
+    pdf.objects.insert(
+        pages_id,
+        dictionary! { "Type" => Object::name("Pages"), "Kids" => kids, "Count" => n }.into(),
+    );
+    let catalog =
+        pdf.add_object(dictionary! { "Type" => Object::name("Catalog"), "Pages" => pages_id });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// Page `index` of `doc` as [`sheaf_ops::blank::find`] draws it in
+/// `engine`: whether the engine says the picture is approximate, and what
+/// its pixels are judged.
+fn judged(engine: RenderEngine, doc: &Document, index: usize) -> (bool, Verdict) {
+    let views = Views::start(engine).unwrap();
+    let snap = doc.snapshot();
+    let id = snap.state.page_at(index).unwrap();
+    let job = Job::Page {
+        width: 510,
+        rotation: Rotation::R0,
+    };
+    let (content, format) = (ViewInputs::content_only(), PixelFormat::Rgba);
+    let rx = views.render(
+        &snap.state,
+        id,
+        &content,
+        job,
+        format,
+        u8::MAX,
+        Budget::Background,
+    );
+    let rendered = block_on(rx).unwrap().unwrap();
+    let gray = rendered.raster.to_gray().unwrap();
+    (rendered.approximated, is_blank(&gray, Sensitivity::Normal))
 }
 
 /// Where each page found is, and why.
@@ -139,6 +209,133 @@ fn finds_blanks_and_spares_content() {
     };
     let some = found(&doc, Some(&[0, 1, 2, 3]), params);
     assert_eq!(some.iter().map(|c| c.index).collect::<Vec<_>>(), vec![1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The mixed document's blank pages are found alike whichever engine draws
+/// its pages.
+#[test]
+fn the_same_blanks_are_found_under_the_rust_engine() {
+    let dir = scratch("mixed-rust");
+    let doc = opened(&dir, "mixed.pdf", mixed());
+    let all = found_in(RenderEngine::Rust, &doc, None, BlankParams::default());
+    assert_eq!(reasons(&all), MIXED);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A page whose engine says its picture isn't all of it is never found
+/// blank, whatever the picture shows. The pure-Rust engine skips a Coons
+/// patch mesh and says so: a page that draws nothing else comes out white,
+/// blank by its pixels, and is kept, where the empty page after it is
+/// found. PDFium draws the mesh, so by it the page has content.
+#[test]
+fn a_page_its_engine_drew_approximately_is_never_found_blank() {
+    let dir = scratch("mesh");
+    // A patch over most of the page, dark at each corner: its edges as 12
+    // points around it, then a color a corner.
+    let mut patch = vec![0u8];
+    let around = [
+        [40, 40],
+        [40, 98],
+        [40, 157],
+        [40, 215],
+        [98, 215],
+        [157, 215],
+        [215, 215],
+        [215, 157],
+        [215, 98],
+        [215, 40],
+        [157, 40],
+        [98, 40],
+    ];
+    patch.extend(around.iter().flatten());
+    patch.extend(
+        [[0, 0, 0], [160, 0, 0], [0, 0, 160], [0, 90, 0]]
+            .iter()
+            .flatten(),
+    );
+    let mesh = |pdf: &mut Pdf| {
+        let decode = [0, 612, 0, 792, 0, 1, 0, 1, 0, 1].map(Object::from);
+        let shading = pdf.add_object(Stream::new(
+            dictionary! {
+                "ShadingType" => 6, "ColorSpace" => Object::name("DeviceRGB"),
+                "BitsPerCoordinate" => 8, "BitsPerComponent" => 8, "BitsPerFlag" => 8,
+                "Decode" => decode.to_vec(),
+            },
+            patch.clone(),
+        ));
+        dictionary! { "Shading" => dictionary! { "Sh0" => shading } }.into()
+    };
+    let doc = opened(
+        &dir,
+        "mesh.pdf",
+        pages_of(&["/Sh0 sh".to_string(), String::new()], mesh),
+    );
+    let empty = [(1, Reason::Blank)];
+    for engine in RenderEngine::ALL {
+        let all = found_in(engine, &doc, None, BlankParams::default());
+        assert_eq!(reasons(&all), empty, "{engine}");
+        let lenient = BlankParams {
+            sensitivity: Sensitivity::Lenient,
+            ..Default::default()
+        };
+        assert_eq!(reasons(&found_in(engine, &doc, None, lenient)), empty);
+    }
+    // What keeps the page under each: PDFium's picture, and the pure-Rust
+    // engine's word, its picture being blank.
+    let (told, verdict) = judged(RenderEngine::Pdfium, &doc, 0);
+    assert!(
+        !told && matches!(verdict, Verdict::NotBlank { .. }),
+        "{verdict:?}"
+    );
+    let (told, verdict) = judged(RenderEngine::Rust, &doc, 0);
+    assert!(
+        told && matches!(verdict, Verdict::Blank { .. }),
+        "{verdict:?}"
+    );
+    // The empty page is drawn whole by both.
+    for engine in RenderEngine::ALL {
+        let (told, verdict) = judged(engine, &doc, 1);
+        assert!(
+            !told && matches!(verdict, Verdict::Blank { .. }),
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The difference between the engines that Find Blank Pages shows, held as
+/// it is (docs/configuration.md says it): a drawing of nothing but lines a
+/// quarter of a point wide. PDFium draws a line no thinner than a pixel,
+/// dark, so the page has content. The pure-Rust engine draws it as pale as
+/// its share of each pixel, a fifth at the 60 dpi pages are judged at,
+/// which is no ink to the judge, and says nothing of it (the page is drawn
+/// as written): the page is found blank. Lines a point wide are content to
+/// both. When the pure-Rust engine's thin lines change, this does.
+#[test]
+fn a_page_of_fine_lines_alone_is_blank_by_the_rust_engines_picture() {
+    let dir = scratch("fine-lines");
+    let drawing = |width: &str| {
+        let mut c = format!("0 0 0 RG {width} w");
+        for y in (0..12).map(|i| 80 + i * 55) {
+            c.push_str(&format!(" 60 {y} m 552 {y} l S"));
+        }
+        for x in (0..8).map(|i| 60 + i * 70) {
+            c.push_str(&format!(" {x} 80 m {x} 685 l S"));
+        }
+        c + " 100 100 m 300 500 500 150 520 700 c S"
+    };
+    let none = |_: &mut Pdf| dictionary! {}.into();
+    let doc = opened(
+        &dir,
+        "lines.pdf",
+        pages_of(&[drawing("0.25"), drawing("1")], none),
+    );
+    let params = BlankParams::default();
+    assert_eq!(found_in(RenderEngine::Pdfium, &doc, None, params), []);
+    let rust = found_in(RenderEngine::Rust, &doc, None, params);
+    assert_eq!(reasons(&rust), [(0, Reason::Blank)]);
+    assert!(!judged(RenderEngine::Rust, &doc, 0).0, "drawn as written");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -226,7 +423,7 @@ fn an_unsaved_header_leaves_a_blank_page_blank() {
     header.texts[4] = "Exhibit 12".into();
     doc.commit_ops(vec![fx::set_header(header, None)], "Header")
         .unwrap();
-    let views = Views::start().unwrap();
+    let views = Views::start(RenderEngine::Pdfium).unwrap();
     let (st, empty, screen) = (doc.state(), doc.page(1).unwrap(), ViewInputs::screen());
     let job = Job::Page {
         width: 510,
@@ -376,7 +573,10 @@ fn a_removal_that_asks_writes_neither_file() {
 fn ocr_skips_text_on_a_source_pdfium_refuses() {
     let dir = scratch("ocr-refused");
     let doc = opened(&dir, "refused.pdf", revision_cut_out(mixed()));
-    let pages = Arc::new(ViewPages::new(Views::start().unwrap(), doc.snapshot()));
+    let pages = Arc::new(ViewPages::new(
+        Views::start(RenderEngine::Pdfium).unwrap(),
+        doc.snapshot(),
+    ));
     let order = doc.state().order().clone();
     let req = OcrRequest {
         pages: order.iter().map(|&p| pages.page(p).unwrap()).collect(),

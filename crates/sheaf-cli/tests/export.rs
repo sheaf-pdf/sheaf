@@ -135,6 +135,48 @@ fn bad_arguments_fail_with_2() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--renderer` draws the pages in the engine it names, at the same size:
+/// PDFium unless it says, whose pictures the flag's own `pdfium` gives
+/// again, and the pure-Rust engine's its own (Helvetica isn't embedded, so
+/// each engine has its own outlines for it). One that isn't an engine is a
+/// usage error, and nothing is written.
+#[test]
+fn the_renderer_flag_names_the_engine() {
+    let dir = scratch("renderer");
+    let pdf = pages_pdf(&dir, 2);
+    let export = |out: &str, flag: &[&str]| {
+        let out = dir.join(out);
+        let mut args = vec!["export", pdf.to_str().unwrap(), "-o", out.to_str().unwrap()];
+        args.extend(["--dpi", "72", "-q"]);
+        args.extend(flag);
+        let run = sheaf(&args);
+        let said = String::from_utf8_lossy(&run.stderr).into_owned();
+        (run.status.code(), said, out)
+    };
+    let drawn = |out: &str, flag: &[&str]| {
+        let (status, said, out) = export(out, flag);
+        assert_eq!(status, Some(0), "{said}");
+        [1, 2].map(|n| {
+            let png = image::open(out.join(format!("doc_Page_{n}.png"))).unwrap();
+            let png = png.to_rgb8();
+            assert_eq!(png.dimensions(), (612, 792));
+            assert!(png.pixels().any(|px| px.0 != [255; 3]), "page {n} is inked");
+            png
+        })
+    };
+    let default = drawn("default", &[]);
+    assert!(default == drawn("pdfium", &["--renderer", "pdfium"]));
+    assert!(default != drawn("rust", &["--renderer", "rust"]));
+    let (status, said, out) = export("nope", &["--renderer", "nope"]);
+    assert_eq!(status, Some(2), "{said}");
+    assert!(
+        said.contains("\"nope\" isn't an engine: pdfium or rust"),
+        "{said}"
+    );
+    assert!(!out.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Another tool's comment whose appearance has states and none named
 /// exports as the page view shows it, drawn through the print flatten:
 /// its `/V`'s state, else its `/Off`, else nothing, never its first

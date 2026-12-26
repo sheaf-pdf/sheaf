@@ -657,7 +657,7 @@ mod tests {
     use sheaf_doc::{Actor, DocState};
     use sheaf_image::raster::Raster;
     use sheaf_ops::views::Views;
-    use sheaf_render::EnginePool;
+    use sheaf_render::{EnginePool, RenderEngine};
 
     /// Two Letter pages, a black square at user (300..400, 300..400) on
     /// the first and a block at (100..250, 500..600) on the second, opened
@@ -707,7 +707,7 @@ mod tests {
         let dir = tempfile::Builder::new().prefix("sheaf-").tempdir().unwrap();
         let doc = blocks(dir.path());
         let (now, page) = (doc.snapshot(), doc.page(1).unwrap());
-        let pool = EnginePool::new().unwrap();
+        let pool = EnginePool::new(RenderEngine::Pdfium).unwrap();
         let previewer = Previewer {
             store: doc.store().clone(),
             views: Views::new(pool.clone()),

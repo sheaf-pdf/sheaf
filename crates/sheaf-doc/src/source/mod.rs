@@ -52,7 +52,7 @@ use crate::serialize::crypt::Crypt;
 use crate::store::{Blob, BlobCollision, BlobId, BlobKind, MemoryKind, Origin, Src};
 
 pub use crate::pdf::semantics::xmp::{Conformance, PdfA, PdfUa};
-pub use limits::{ContentLimits, FormLimits, Limits};
+pub use limits::{ContentLimits, FormLimits, Limits, RenderLimits};
 pub use pages::{PageFacts, Parent};
 
 /// A PDF, parsed: its blob, read lazily, how it's encrypted, its page

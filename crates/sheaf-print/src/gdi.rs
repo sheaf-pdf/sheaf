@@ -1,8 +1,8 @@
 //! Windows printing through GDI. The printer's driver settings (paper,
 //! orientation, copies, duplex) go in its DEVMODE; each page of the
 //! print PDF, opened from memory, is placed by the size sheaf reads of it
-//! ([`crate::place`]), rasterized by PDFium at the device's resolution, in
-//! bands, and blitted there.
+//! ([`crate::place`]), rasterized by the engine asked for at the device's
+//! resolution, in bands, and blitted there.
 
 use std::sync::Arc;
 
@@ -10,8 +10,7 @@ use anyhow::{Context, Result, bail};
 use sheaf_doc::export::read_printed;
 use sheaf_edit::Rotation;
 use sheaf_image::raster::PixelFormat;
-use sheaf_render::pdfium::Pictures;
-use sheaf_render::{Draw, Job};
+use sheaf_render::{Draw, Job, Pictures, RenderEngine};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODE_COLLATE, DEVMODE_DUPLEX, DEVMODEW,
     DIB_RGB_COLORS, DM_COLLATE, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
@@ -214,8 +213,9 @@ fn devmode(name: &str) -> Option<DevMode> {
     }
 }
 
-pub fn submit(job: &JobSettings, pdf: Arc<[u8]>) -> Result<String> {
-    let pages = Pictures::of(read_printed(pdf).context("reading the print file")?)?;
+pub fn submit(job: &JobSettings, pdf: Arc<[u8]>, engine: RenderEngine) -> Result<String> {
+    let src = read_printed(pdf).context("reading the print file")?;
+    let pages = Pictures::of(src, engine)?;
     if pages.page_count() == 0 {
         bail!("nothing to print");
     }

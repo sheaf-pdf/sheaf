@@ -1763,7 +1763,7 @@ mod tests {
         use sheaf_edit::{Rotation, Turn};
         use sheaf_image::raster::PixelFormat;
         use sheaf_render::pdfium::PdfiumEngine;
-        use sheaf_render::{EnginePool, PageIndex};
+        use sheaf_render::{EnginePool, PageIndex, RenderEngine};
         let store = sheaf_doc::Store::new();
         let primary = sheaf_doc::store::blank(&store, 2);
         let policy = Box::new(sheaf_doc::FixedCount(10));
@@ -1776,7 +1776,7 @@ mod tests {
             rotate(&[edited], Turn::Quarter),
         ];
         d.commit_ops(ops, "Edit").unwrap();
-        let views = Views::new(EnginePool::new().unwrap());
+        let views = Views::new(EnginePool::new(RenderEngine::Pdfium).unwrap());
         let source = render_source(&views);
         let snap = d.snapshot();
         let ours = |page, inputs: &ViewInputs, (w, h)| {

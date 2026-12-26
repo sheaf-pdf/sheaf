@@ -7,8 +7,15 @@
 //! each page's content through the document's views and the pool, a
 //! planner's in the background's budget and a dialog's preview in the
 //! screen's ([`Urgency`]), so a page is measured as it's drawn and a source
-//! PDFium refuses is measured from its groups. Its crops are ops a
+//! the engine refuses is measured from its groups. Its crops are ops a
 //! planner's transaction commits ([`Trimmed::lower`]).
+//!
+//! The content is what the engine's picture shows, so a crop is each
+//! engine's own where they draw a page differently: what the pure-Rust
+//! engine leaves out of a page, or draws paler than near-white (a line far
+//! thinner than a pixel), is outside the crop it finds. A crop hides and
+//! removes nothing, and the page shows in the same engine, so its picture
+//! is taken as it is, approximate or not.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -98,7 +105,7 @@ impl Trimmed {
 /// crops it to. Each page is measured as its file crops it, whatever crop
 /// sheaf gave it, with its content alone ([`ViewInputs::content_only`]):
 /// drawn at 72 dpi through `views`, as `urgency` asks, so a page of a
-/// source PDFium refuses is drawn from its group. `lower` is the
+/// source the engine refuses is drawn from its group. `lower` is the
 /// planner's, whose transaction made at `snap` commits the crops
 /// ([`Trimmed::lower`]).
 pub fn trim_white(

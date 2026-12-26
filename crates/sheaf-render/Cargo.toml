@@ -8,8 +8,10 @@ publish = false
 [features]
 # PDFium asked what sheaf reads for itself (a page's text and size, a
 # document's kind of form), for tests to compare (`pdfium::oracle`, M18
-# slice 27). Only dev-dependencies turn it on: `just boundaries` holds that.
-oracle = []
+# slice 27), and the PDF family's rubric, which scores two pictures of a page
+# against each other (`sheaf_doc::pdf::render::rubric`, M18 slice 28). Only
+# dev-dependencies turn it on: `just boundaries` holds that.
+oracle = ["sheaf-doc/rubric"]
 
 [dependencies]
 sheaf-image.workspace = true

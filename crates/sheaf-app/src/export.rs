@@ -26,6 +26,25 @@ impl crate::docview::DocView {
         })
     }
 
+    /// What `spec`, the dialog's choices, asks for, in the engine the app
+    /// draws in: a job with no folder yet.
+    pub(crate) fn export_job(&self, spec: &crate::export_dialog::ExportSpec) -> Option<ExportJob> {
+        let crate::docview::State::Ready(doc) = &self.state else {
+            return None;
+        };
+        let st = doc.model.state();
+        let pages: Vec<PageId> = spec.pages.iter().filter_map(|&i| st.page_at(i)).collect();
+        Some(ExportJob {
+            pages,
+            markup: spec.markup,
+            dpi: spec.dpi,
+            format: spec.format,
+            engine: doc.views.pool().engine(),
+            dir: PathBuf::new(),
+            stem: self.stem(),
+        })
+    }
+
     /// Ask for a folder, then export there.
     pub(crate) fn export_pages(
         &mut self,
@@ -33,18 +52,8 @@ impl crate::docview::DocView {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let crate::docview::State::Ready(doc) = &self.state else {
+        let Some(job) = self.export_job(&spec) else {
             return;
-        };
-        let st = doc.model.state();
-        let pages: Vec<PageId> = spec.pages.iter().filter_map(|&i| st.page_at(i)).collect();
-        let job = ExportJob {
-            pages,
-            markup: spec.markup,
-            dpi: spec.dpi,
-            format: spec.format,
-            dir: PathBuf::new(),
-            stem: self.stem(),
         };
         let window_handle = window.window_handle();
         if job.format.single_file() {
@@ -125,7 +134,7 @@ impl crate::docview::DocView {
         .detach();
     }
 
-    fn run_export(&mut self, job: ExportJob, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn run_export(&mut self, job: ExportJob, cx: &mut gpui::Context<Self>) {
         if self.still_opening(cx) {
             return;
         }

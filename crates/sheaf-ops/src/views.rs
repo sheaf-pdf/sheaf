@@ -13,7 +13,7 @@
 //! ([`crate::text`]), so the screen, the file and the text agree; it asks no
 //! engine.
 //!
-//! A source whose bytes PDFium refuses has no base engine: the pool tells
+//! A source whose bytes the engine refuses has no base engine: the pool tells
 //! the source when an engine over its bytes fails to open so (its base
 //! engine, its view patch, or a group's section over them;
 //! [`Source::refuse_base`](sheaf_doc::source::Source::refuse_base)), and
@@ -24,7 +24,8 @@
 //! before the refusal is known and after.
 //!
 //! [`ViewPages`] is a snapshot's pages as OCR reads them: each drawn, and
-//! its text read, with its content alone, in the background's budget.
+//! its text read, with its content alone, in the background's budget. What
+//! is recognized is what the pool's engine drew, approximate or not.
 
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ use sheaf_edit::Rotation;
 use sheaf_image::raster::{PixelFormat, Raster};
 use sheaf_ocr::{OcrPage, PageSource};
 use sheaf_render::{
-    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target,
+    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, RenderEngine, Rendered, Req, Target,
 };
 
 use crate::text::Text;
@@ -58,10 +59,10 @@ impl Views {
         }
     }
 
-    /// A document's views, drawn by a pool of their own: the command
-    /// line's, which has no process's pool to share, or a test's.
-    pub fn start() -> Result<Views> {
-        Ok(Views::new(EnginePool::new()?))
+    /// A document's views, drawn by a pool of their own, of `engine`: the
+    /// command line's, which has no process's pool to share, or a test's.
+    pub fn start(engine: RenderEngine) -> Result<Views> {
+        Ok(Views::new(EnginePool::new(engine)?))
     }
 
     pub fn pool(&self) -> &EnginePool<EngineKey> {
@@ -135,7 +136,7 @@ impl Views {
     }
 
     /// For a page viewed on an engine over its source's bytes
-    /// ([`over_source`]), where it's read from should PDFium refuse them:
+    /// ([`over_source`]), where it's read from should the engine refuse them:
     /// its view found again, once the pool has told the source, which is
     /// its group's. A render's job and the page's size are the same, a
     /// view's turn being the page's from its base page either way.
@@ -162,7 +163,7 @@ impl Views {
     /// renders from, opened in `budget`: its source's base engine, or the
     /// realizer's overlay of `st`, which the pool opens as `st` has it
     /// whenever it needs to. An overlay over the source's bytes tells the
-    /// source when PDFium refuses it, as its base engine does; one viewed
+    /// source when the engine refuses it, as its base engine does; one viewed
     /// before the source was refused, which the page no longer views,
     /// fails as refused without opening, so its request's fallback finds
     /// the page's view again.
@@ -209,7 +210,7 @@ impl Views {
 
     /// Source `src`'s base engine, opened in `budget`: what its untouched
     /// pages render from, and what a document opens with its file. It
-    /// doesn't keep the source, and tells it when PDFium refuses its bytes.
+    /// doesn't keep the source, and tells it when the engine refuses its bytes.
     pub fn base(&self, src: &Src, budget: Budget) -> Target<EngineKey> {
         let (weak, probe) = (src.downgrade(), src.downgrade());
         let open = move || {
@@ -226,7 +227,7 @@ impl Views {
 
 /// Whether `engine`, a view's of a page of `src`, may read `src`'s bytes:
 /// its base engine does, and so does an overlay while `src` is sound (its
-/// view patch, or a group's section over them, until PDFium has refused
+/// view patch, or a group's section over them, until the engine has refused
 /// them). A damaged base's groups are files of their own.
 fn over_source(src: &Src, engine: EngineKey) -> bool {
     matches!(engine, EngineKey::Base(_)) || src.base_sound()
@@ -239,7 +240,7 @@ pub(crate) fn answered<T>(done: Result<T>) -> oneshot::Receiver<Result<T>> {
     rx
 }
 
-/// Tells `src`, while it lives, that PDFium refused its bytes.
+/// Tells `src`, while it lives, that the engine refused its bytes.
 fn refuse(src: &Src) -> impl Fn() + Send + Sync + 'static {
     let weak = src.downgrade();
     move || {

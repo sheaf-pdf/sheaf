@@ -6,8 +6,9 @@
 //!    that door may name `pdf_tokenizer`, `pdf_objects`, `pdf_filters`,
 //!    `pdf_crypt`, `pdf_structure`, `pdf_content_streams`, `pdf_fonts`,
 //!    `pdf_gfx`, `pdf_annots` (M18 slice 24), `pdf_forms` (M10 slice 6),
-//!    `pdf_semantics` (M18 slice 21), `pdfs`, `pdf_raster` or `pdf_images`
-//!    (M18 slice 25) in a `use`, path or macro body.
+//!    `pdf_semantics` (M18 slice 21), `pdfs`, `pdf_raster`, `pdf_images`
+//!    (M18 slice 25) or `pdf_raster_oracle` (M18 slice 28) in a `use`, path
+//!    or macro body.
 //!
 //! `pdfs` is also a word, the plural a PDF editor's code gives a local
 //! or a field. So it's a hit only where it's the crate: in a `use` or an
@@ -41,6 +42,7 @@ const DOOR_ONLY: &[&str] = &[
     "pdfs",
     "pdf_raster",
     "pdf_images",
+    "pdf_raster_oracle",
 ];
 
 #[test]
@@ -90,6 +92,7 @@ const ALL_BANNED: &[&str] = &[
     "pdfs",
     "pdf_raster",
     "pdf_images",
+    "pdf_raster_oracle",
 ];
 
 /// Of the banned names, the ones that are words too: a hit only as a

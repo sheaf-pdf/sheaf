@@ -4,7 +4,7 @@
 //! screen shows the page, from the document's text (`sheaf_ops::text`,
 //! M10.5 §10.5), each page read where it's drawn from: an inserted,
 //! duplicated or cropped page, a header and recognized text not yet
-//! saved, and the pages of a file PDFium refuses select as they show. The
+//! saved, and the pages of a file the engine refuses select as they show. The
 //! calculator's picks and markup dragged over text read a page's
 //! characters the same way ([`DocView::with_chars`]).
 //!

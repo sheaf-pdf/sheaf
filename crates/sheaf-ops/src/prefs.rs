@@ -10,6 +10,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use sheaf_ocr::OcrConfig;
+use sheaf_render::RenderEngine;
 
 use serde::de::DeserializeOwned;
 
@@ -23,6 +24,7 @@ pub struct Prefs {
     pub ocr: OcrPrefs,
     pub stamps: StampPrefs,
     pub forms: FormPrefs,
+    pub render: RenderPrefs,
     /// `[plugins.<id>]`: each plugin's own section, which only that plugin
     /// reads (`storage.preferences`). Whatever it holds is the
     /// plugin's business; its manifest can name the keys it knows.
@@ -121,6 +123,17 @@ impl FormPrefs {
     pub fn required(&self) -> [u8; 3] {
         self.required.unwrap_or(Self::REQUIRED)
     }
+}
+
+/// `[render]`: how pages are drawn. A program reads it once, as it starts:
+/// the documents it has open are open in one engine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RenderPrefs {
+    /// What draws the screen, exports, stamps' pictures and, on Windows,
+    /// what's printed; and the pages Find Blank Pages, Trim White,
+    /// Recognize Text and a plugin read as pictures, so what those find
+    /// and write is by this engine's drawing.
+    pub engine: RenderEngine,
 }
 
 /// `[ocr]`: what's set by hand rather than chosen in the Recognize Text
@@ -274,6 +287,9 @@ pub fn parse(text: &str) -> (Prefs, Vec<Problem>) {
             highlight: r.color("forms.highlight"),
             required: r.color("forms.required"),
         },
+        render: RenderPrefs {
+            engine: r.word("render.engine", |w| w.parse()).unwrap_or_default(),
+        },
         plugins: r.plugins(),
     };
     (prefs, r.finish())
@@ -316,22 +332,37 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A setting written as text that `read` makes a value of, or says why
+    /// it isn't one; `None` if it's absent or isn't one.
+    fn word<T>(
+        &mut self,
+        key: &'static str,
+        read: impl FnOnce(&str) -> Result<T, String>,
+    ) -> Option<T> {
+        let text: String = self.get(key)?;
+        match read(&text) {
+            Ok(value) => Some(value),
+            Err(why) => {
+                self.problems.push(Problem {
+                    line: self.lines.get(key).copied(),
+                    message: format!("{key}: {why}"),
+                    whole_file: false,
+                });
+                None
+            }
+        }
+    }
+
     /// A color written `"#RRGGBB"`, or `None` if it's absent or isn't one.
     fn color(&mut self, key: &'static str) -> Option<[u8; 3]> {
-        let text: String = self.get(key)?;
-        let hex = text.strip_prefix('#').filter(|h| h.len() == 6);
-        let rgb = hex.and_then(|h| {
-            let part = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
-            Some([part(0)?, part(2)?, part(4)?])
-        });
-        if rgb.is_none() {
-            self.problems.push(Problem {
-                line: self.lines.get(key).copied(),
-                message: format!("{key}: {text:?} isn't a color written like \"#CCD7FF\""),
-                whole_file: false,
+        self.word(key, |text| {
+            let hex = text.strip_prefix('#').filter(|h| h.len() == 6);
+            let rgb = hex.and_then(|h| {
+                let part = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+                Some([part(0)?, part(2)?, part(4)?])
             });
-        }
-        rgb
+            rgb.ok_or_else(|| format!("{text:?} isn't a color written like \"#CCD7FF\""))
+        })
     }
 
     /// `[plugins.<id>]` sections, whatever they hold.
@@ -441,7 +472,8 @@ pub const TEMPLATE: &str = r##"# sheaf settings
 #
 # sheaf reads this file but never changes it, so edit it by hand. A line
 # starting with # is a comment: remove the # in front of a setting to use
-# it. Changes take effect when you switch back to a sheaf window.
+# it. Changes take effect when you switch back to a sheaf window, but where
+# a setting says otherwise.
 
 [identity]
 # Your name: the author of your comments and marks, and what dynamic
@@ -498,6 +530,15 @@ pub const TEMPLATE: &str = r##"# sheaf settings
 # Highlight Fields' colors (Shift+L): every field, and required ones.
 # highlight = "#CCD7FF"
 # required = "#FF0000"
+
+[render]
+# What draws the pages: "pdfium", or "rust", an engine written in Rust
+# that's still being proven: it doesn't draw everything PDFium does, and
+# draws a font the file doesn't embed in simple outlines. Find Blank Pages,
+# Trim White and Recognize Text read the pages as it draws them, so what
+# they find can differ too. sheaf reads this as it starts, so a change takes
+# effect the next time it does.
+# engine = "pdfium"
 
 # A plugin's own settings, which only it reads: a section named after
 # its id. What goes in it is up to the plugin; see its documentation.
@@ -634,6 +675,29 @@ mod tests {
         assert!(problems[0].message.contains("#CCD7FF"), "{}", problems[0]);
         let (_, problems) = parse("[forms]\nhighlight = \"#12345\"\n");
         assert_eq!(problems.len(), 1);
+    }
+
+    #[test]
+    fn the_engine_reads_and_defaults() {
+        assert_eq!(parse("").0.render.engine, RenderEngine::Pdfium);
+        for engine in RenderEngine::ALL {
+            let (p, problems) = parse(&format!("[render]\nengine = \"{engine}\"\n"));
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(p.render.engine, engine);
+        }
+        // One that isn't an engine is told with its line, and loses only
+        // itself.
+        for (bad, why) in [("\"skia\"", "\"skia\" isn't an engine"), ("2", "string")] {
+            let text = format!("[render]\nengine = {bad}\n[identity]\nname = \"Pat\"\n");
+            let (p, problems) = parse(&text);
+            assert_eq!(p.render, RenderPrefs::default());
+            assert_eq!(p.identity.name(), "Pat");
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert_eq!(problems[0].line, Some(2));
+            let said = &problems[0].message;
+            assert!(said.starts_with("render.engine: "), "{said}");
+            assert!(said.contains(why), "{said}");
+        }
     }
 
     #[test]

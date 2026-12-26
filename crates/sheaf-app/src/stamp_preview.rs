@@ -1,5 +1,5 @@
-//! Pictures of stamps for the screen, made in memory with PDFium: a
-//! stamp's page (its one-page PDF, from the page a mark holds or the
+//! Pictures of stamps for the screen, made in memory in the engine
+//! the app draws in: a stamp's page (its one-page PDF, from the page a mark holds or the
 //! library) drawn transparent where the stamp draws nothing, and a turned
 //! tape as the file draws it.
 //!
@@ -18,7 +18,7 @@ use anyhow::Context as _;
 use gpui::RenderImage;
 use sheaf_doc::store::BlobKind;
 use sheaf_doc::{FormRef, Store};
-use sheaf_render::pdfium::Pictures;
+use sheaf_render::{Pictures, RenderEngine};
 
 /// Width of a picture in pixels: sharp at a stamp's usual size, zoomed in
 /// a little.
@@ -103,11 +103,12 @@ pub fn make_wanted(cx: &mut gpui::App) {
     if wanted.is_empty() {
         return;
     }
+    let engine = crate::docview::engines().engine();
     let task = cx.background_executor().spawn(async move {
         wanted
             .into_iter()
             .map(|(key, pdf)| {
-                let made = make(pdf);
+                let made = make(pdf, engine);
                 if let Err(e) = &made {
                     log::warn!("stamp picture {key}: {e:#}");
                 }
@@ -131,13 +132,14 @@ pub fn make_wanted(cx: &mut gpui::App) {
     .detach();
 }
 
-/// Render a picture's page from `pdf`, as GPUI draws it (BGRA).
-fn make(pdf: Pdf) -> anyhow::Result<Arc<RenderImage>> {
+/// Render a picture's page from `pdf` in `engine`, as GPUI draws it (BGRA).
+fn make(pdf: Pdf, engine: RenderEngine) -> anyhow::Result<Arc<RenderImage>> {
     let bytes = match pdf {
         Pdf::Stamp(form) => form.to_pdf()?,
         Pdf::Bytes(bytes) => bytes,
     };
-    let page = Pictures::of(Store::new().open(bytes, BlobKind::stamp())?)?;
+    let src = Store::new().open(bytes, BlobKind::stamp())?;
+    let page = Pictures::of(src, engine)?;
     let mut r = page.transparent(0, WIDTH)?;
     for px in r.data.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
@@ -168,5 +170,44 @@ mod tests {
         assert!(p.wanted.is_empty());
         assert!(p.get("t", || Some(Pdf::Stamp(None?))).is_none());
         assert!(p.wanted.is_empty());
+    }
+
+    /// A picture is made in the engine asked for: drawn where the stamp
+    /// draws and clear where it doesn't, a clear pixel holding each
+    /// engine's own bytes.
+    #[test]
+    fn a_picture_is_drawn_in_the_engine_asked_for() {
+        use sheaf_doc::pdf::{Document, Object, Stream, dictionary};
+        let mut pdf = Document::with_version("1.7");
+        let pages = pdf.new_object_id();
+        let content = pdf.add_object(Stream::new(
+            dictionary! {},
+            b"1 0 0 rg 50 0 50 40 re f".to_vec(),
+        ));
+        let page = pdf.add_object(dictionary! {
+            "Type" => Object::name("Page"), "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 40.into()],
+        });
+        let tree = dictionary! {
+            "Type" => Object::name("Pages"), "Kids" => vec![page.into()], "Count" => 1,
+        };
+        pdf.objects.insert(pages, tree.into());
+        let catalog = dictionary! { "Type" => Object::name("Catalog"), "Pages" => pages };
+        let catalog = pdf.add_object(catalog);
+        pdf.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        let bytes: Arc<[u8]> = bytes.into();
+        for (engine, clear) in [
+            (RenderEngine::Pdfium, [255, 255, 255, 0]),
+            (RenderEngine::Rust, [0; 4]),
+        ] {
+            let image = make(Pdf::Bytes(bytes.clone()), engine).unwrap();
+            let size = image.size(0);
+            assert_eq!((size.width.0, size.height.0), (600, 240), "{engine}");
+            let px = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let row = &px[120 * 600..][..600];
+            assert_eq!((row[100], row[500]), (clear, [0, 0, 255, 255]), "{engine}");
+        }
     }
 }

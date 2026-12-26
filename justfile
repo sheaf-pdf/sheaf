@@ -331,13 +331,14 @@ precommit: (_steps "precommit" "markers plan-check fmt-check locks corpus intero
 # Before a PR merges: the ignored corpus tiers, in full (append_corpus's,
 # the export tier, realize_corpus's pixels and predicate, PDFium's resave
 # of a watermark, content's tokens and the content interpreter against
-# PDFium, every page's text beside PDFium's, codes over scans/, Arlington
+# PDFium, every page's text beside PDFium's, every page as the pure-Rust
+# engine draws it beside PDFium's picture, codes over scans/, Arlington
 # over what sheaf writes, and the size of an unsigned Save As beside
 # qpdf's, and every text field's appearance beside PDFium's). Two hours or
 # more, the interpreter's tiers about one of them.
 [doc("Before a PR merges: every ignored corpus tier (two hours or more)")]
 [group('local')]
-premerge: (_steps "premerge" "tier-append tier-exports tier-realize tier-watermark tier-lexer tier-interp tier-text tier-codes tier-arlington tier-size tier-fields tier-pages _corpus-ran")
+premerge: (_steps "premerge" "tier-append tier-exports tier-realize tier-watermark tier-lexer tier-interp tier-text tier-shadow tier-codes tier-arlington tier-size tier-fields tier-pages _corpus-ran")
 
 [doc("The plan agrees with itself: tables against files, status lines, links, size budgets (AGENTS.md)")]
 [group('local')]
@@ -525,6 +526,23 @@ tier-interp:
 [group('corpus')]
 tier-text:
     scripts/test-capped.sh cargo test -p sheaf-ops --release --test text_corpus -- --ignored --nocapture --exact every_page_s_text_beside_pdfium_s
+
+# Every page of the files tier-interp reads drawn by the pure-Rust engine
+# beside PDFium (M18 slice 28), 612 pixels wide, and a turned tile of each
+# file's first page: each pair of pictures scored by the PDF family's rubric,
+# how many come to each grade and how many an engine doesn't draw held
+# exactly by set (sheaf-ops' tests/shadow_corpus_held.tsv;
+# SHEAF_SHADOW_WRITE_HELD=1 writes it from a whole run). PDFium draws on one
+# thread, the files in order, so two runs count the same.
+# SHEAF_SHADOW_DUMP=<an absolute path> also writes a line a picture there;
+# SHEAF_SHADOW_ONLY=<paths, comma-separated> narrows it and holds nothing;
+# SHEAF_SHADOW_OUT=<an absolute directory> keeps each divergent pair (every
+# pair, narrowed) side by side, as PNG. In release, about 17 minutes
+# once built.
+[doc("Every page drawn by the pure-Rust engine beside PDFium, each pair scored, the grades held (SHEAF_SHADOW_ONLY narrows it, SHEAF_SHADOW_DUMP writes a line a picture)")]
+[group('corpus')]
+tier-shadow:
+    scripts/test-capped.sh cargo test -p sheaf-ops --release --test shadow_corpus -- --ignored --nocapture --exact every_page_s_picture_beside_pdfium_s
 
 # The pages whose text got worse between two of tier-text's dumps, a line
 # each on standard output (nothing else is): a worse class, words as sheaf
@@ -720,7 +738,10 @@ quiet:
 # The 7k gates (crates/sheaf-ops/tests/gate_7k.rs), in release, one at a
 # time on a quiet machine; names narrow them (`just gates
 # gates_on_the_heavy_7k`), each after its own quiet check. Fixtures are made
-# in $SHEAF_GATE_DIR, else target/gate-7k/, when missing.
+# in $SHEAF_GATE_DIR, else target/gate-7k/, when missing. The rows under the
+# pure-Rust engine (`just gates drawing_rows_under_the_rust_engine`) are a
+# record and no gate, about half an hour of one: they run only when named,
+# and a run of every gate leaves them out.
 [doc("The 7k gates in release on a quiet machine; names narrow them")]
 [group('gates')]
 gates *names:
@@ -729,7 +750,7 @@ gates *names:
     cargo test -p sheaf-ops --release --test gate_7k --no-run
     if [ -z "{{names}}" ]; then
       just quiet
-      exec scripts/test-capped.sh cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1
+      exec scripts/test-capped.sh cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1 --skip drawing_rows_under_the_rust_engine
     fi
     fail=0
     for name in {{names}}; do

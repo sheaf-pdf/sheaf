@@ -1,4 +1,4 @@
-//! The engine pool (M10.5 §10.3): one thread serves every engine; the
+//! The engine pool (M10.5 §10.3): one thread serves every PDFium engine; the
 //! screen's group engines are capped, the least recently used unpinned
 //! closing first, and pinned ones never close; background walks open their
 //! own engines and never close the screen's; what the engines weigh stays
@@ -11,6 +11,11 @@
 //! nothing to do; and
 //! a render's flags draw the form's widgets alone, or nothing but the
 //! page.
+//!
+//! What the pool does whichever engine draws is held under both (M18 slice
+//! 28). What its threads and its memory come to is each engine's own: under
+//! PDFium the one thread, and under the pure-Rust engine a batch drawn on
+//! several, which end with it.
 //!
 //! Checks of the whole process (its threads, its memory) run in a process
 //! of their own, the test binary run again for that one test.
@@ -33,8 +38,8 @@ use sheaf_render::pool::{
     SCREEN_ENGINES,
 };
 use sheaf_render::{
-    Budget, Draw, EnginePool, Fallback, Job, Opener, PageIndex, Rendered, Req, Target, is_locked,
-    is_refused,
+    Budget, Draw, EngineDoc, EnginePool, Fallback, Job, Opener, PageIndex, RenderEngine, Rendered,
+    Req, Target, is_locked, is_refused,
 };
 
 /// The size of every page of [`pdf`]'s and [`scans`]' files.
@@ -187,9 +192,9 @@ struct Pool {
 }
 
 impl Pool {
-    fn new() -> Pool {
+    fn new(engine: RenderEngine) -> Pool {
         Pool {
-            pool: EnginePool::new().unwrap(),
+            pool: EnginePool::new(engine).unwrap(),
             probes: Mutex::default(),
         }
     }
@@ -236,6 +241,47 @@ impl Pool {
     }
 }
 
+/// Each of these cases, of what the pool does whatever draws, as a test
+/// under each engine: `pdfium::<case>` and `rust::<case>`.
+macro_rules! under_each_engine {
+    ($($(#[$only:meta])* $case:ident,)*) => {
+        mod pdfium {
+            $($(#[$only])*
+            #[test]
+            fn $case() {
+                super::$case(super::RenderEngine::Pdfium);
+            })*
+        }
+
+        mod rust {
+            $($(#[$only])*
+            #[test]
+            fn $case() {
+                super::$case(super::RenderEngine::Rust);
+            })*
+        }
+    };
+}
+
+under_each_engine! {
+    the_seventh_group_engine_closes_the_least_recently_used_unpinned,
+    pinned_engines_are_never_closed,
+    background_walks_never_close_screen_engines,
+    a_whole_page_is_sized_by_its_request,
+    a_dropped_receiver_skips_its_render,
+    renders_asked_for_together_render_once_for_each,
+    a_panic_fails_only_its_own_requests,
+    an_engine_whose_source_is_gone_closes,
+    an_engine_that_fails_to_open_is_tried_once,
+    a_refused_engine_tells_its_opener_and_renders_from_the_fallback,
+    a_base_engine_is_reopened_past_its_bound,
+    a_background_base_engine_grows_into_what_the_screen_leaves,
+    two_segments_open_encrypted_bases,
+    annotation_flags_draw_widgets_alone,
+    #[cfg(target_os = "linux")]
+    the_worker_idles_when_nothing_is_asked,
+}
+
 /// The threads of this process.
 #[cfg(target_os = "linux")]
 fn tasks() -> usize {
@@ -254,7 +300,7 @@ fn one_thread_serves_every_engine() {
     // PDFium bound, so the count is the pool's alone.
     PdfiumEngine::open_bytes(bytes.clone(), None).unwrap();
     let before = tasks();
-    let pool = Pool::new();
+    let pool = Pool::new(RenderEngine::Pdfium);
     let mut after = Vec::new();
     for key in 0..20 {
         pool.draw(pool.target(key, &bytes, true, Budget::Screen), 0, 32);
@@ -265,12 +311,119 @@ fn one_thread_serves_every_engine() {
     assert!(after[0] <= before + 1, "{before} then {after:?}");
 }
 
+/// Different renders queued together, a page each and as many as `n`,
+/// behind one that holds the worker as it opens engine `held`, not open
+/// yet: their answers, in the order asked.
+fn burst(pool: &Pool, held: u32, bytes: &Arc<[u8]>, n: u32) -> Vec<Rendered> {
+    let gate = Arc::new(Gate::default());
+    let held = Target {
+        engine: held,
+        open: gate.opener(bytes),
+        budget: Budget::Screen,
+    };
+    let busy = pool.pool.render(first(held));
+    gate.entered();
+    let asked: Vec<_> = (0..n)
+        .map(|page| {
+            let target = pool.target(1, bytes, false, Budget::Screen);
+            pool.pool.render(Req {
+                page: PageIndex(page),
+                ..first(target)
+            })
+        })
+        .collect();
+    gate.release();
+    block_on(busy).unwrap().unwrap();
+    (asked.into_iter())
+        .map(|rx| block_on(rx).unwrap().unwrap())
+        .collect()
+}
+
+/// Under the pure-Rust engine a batch of different renders has as many
+/// draws in flight at once as the pool is wide, or as there are renders;
+/// PDFium's are drawn one at a time. Each render is answered with its own
+/// page, as one asked for alone draws it.
+#[test]
+fn a_batch_draws_as_many_at_once_as_the_pool_is_wide() {
+    let bytes = pdf(9);
+    let cores = std::thread::available_parallelism().unwrap().get();
+    for (engine, width) in [
+        (RenderEngine::Pdfium, 1),
+        (RenderEngine::Rust, cores.min(4)),
+    ] {
+        let alone = Pool::new(engine);
+        let want: Vec<Rendered> = (0..9)
+            .map(|page| alone.draw(alone.target(0, &bytes, false, Budget::Screen), page, 40))
+            .collect();
+        assert_eq!(alone.pool.most_drawing(), 1, "{engine}: one at a time");
+        for (i, a) in want.iter().enumerate() {
+            let same = |b: &Rendered| a.raster.data == b.raster.data;
+            assert!(!want[..i].iter().any(same), "page {i} is another's");
+        }
+        for n in [1, 2, 3, 9] {
+            let pool = Pool::new(engine);
+            assert_eq!((pool.pool.width(), pool.pool.most_drawing()), (width, 0));
+            let got = burst(&pool, 0, &bytes, n);
+            for (page, (got, want)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(got.request.page, PageIndex(page as u32), "{engine}");
+                assert_eq!(differing(&got.raster, &want.raster), 0, "{engine}, {page}");
+            }
+            let most = pool.pool.most_drawing();
+            assert_eq!(most, width.min(n as usize), "{engine}, {n} renders");
+        }
+    }
+}
+
+/// A render's answer carries what its engine said of the picture: the
+/// pure-Rust engine draws a page whose font isn't embedded approximately,
+/// in outlines of its own, and a page of a picture alone as it's written;
+/// PDFium says nothing of the kind, so its answer never says so. And a pool
+/// says which engine it draws in, every clone of it.
+#[test]
+fn a_render_says_whether_its_engine_drew_the_page_approximately() {
+    let (text, picture) = (pdf(1), scans(1));
+    for (engine, of_text) in [(RenderEngine::Pdfium, false), (RenderEngine::Rust, true)] {
+        let pool = Pool::new(engine);
+        assert_eq!(pool.pool.engine(), engine);
+        assert_eq!(pool.pool.clone().engine(), engine);
+        let drawn = |key, bytes| pool.draw(pool.target(key, bytes, false, Budget::Screen), 0, 40);
+        assert_eq!(drawn(0, &text).approximated, of_text, "{engine}: text");
+        assert!(!drawn(1, &picture).approximated, "{engine}: a picture");
+        // The same again, from an engine that's open.
+        assert_eq!(drawn(0, &text).approximated, of_text, "{engine}: text");
+    }
+}
+
+/// The threads a batch is drawn on under the pure-Rust engine end with it:
+/// what was asked answered, the pool is one thread, the worker, as it is
+/// under PDFium.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_pool_of_the_rust_engine_is_one_thread() {
+    if !alone("an_idle_pool_of_the_rust_engine_is_one_thread") {
+        return;
+    }
+    let bytes = pdf(9);
+    let before = tasks();
+    let pool = Pool::new(RenderEngine::Rust);
+    for held in 100..105 {
+        burst(&pool, held, &bytes, 9);
+        // Answered once the batch is done with.
+        assert_eq!(pool.pool.most_drawing(), pool.pool.width());
+        // A thread that has ended may be listed a moment longer.
+        let since = std::time::Instant::now();
+        while tasks() > before + 1 && since.elapsed().as_secs() < 5 {
+            std::thread::yield_now();
+        }
+        assert_eq!(tasks(), before + 1);
+    }
+}
+
 /// The seventh group engine on the screen closes the one used longest
 /// ago, not the first opened.
-#[test]
-fn the_seventh_group_engine_closes_the_least_recently_used_unpinned() {
+fn the_seventh_group_engine_closes_the_least_recently_used_unpinned(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     for key in 0..SCREEN_ENGINES as u32 {
         pool.group(key, &bytes);
     }
@@ -284,10 +437,9 @@ fn the_seventh_group_engine_closes_the_least_recently_used_unpinned() {
 /// Engines pinned stay open past the count, and engines opened beside
 /// them close at once; unpinned, the least recently used close down to
 /// the count.
-#[test]
-fn pinned_engines_are_never_closed() {
+fn pinned_engines_are_never_closed(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let pane = pool.pool.owner();
     pool.pool.pin(pane, (0..8).collect());
     for key in 0..8 {
@@ -311,10 +463,9 @@ fn pinned_engines_are_never_closed() {
 /// six unpinned, and a walk's use of one leaves the screen's order as it
 /// was. A walk's engine the screen asks for becomes the screen's, and the
 /// screen's count then closes its least recently used unpinned engine.
-#[test]
-fn background_walks_never_close_screen_engines() {
+fn background_walks_never_close_screen_engines(engine: RenderEngine) {
     let bytes = pdf(3);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let screen: BTreeSet<u32> = (0..SCREEN_ENGINES as u32).collect();
     let pane = pool.pool.owner();
     pool.pool.pin(pane, screen.iter().copied().collect());
@@ -377,7 +528,7 @@ fn engine_bytes_stay_under_the_cap_after_200_groups() {
     drop(warm);
     #[cfg(target_os = "linux")]
     let before = rss();
-    let pool = Pool::new();
+    let pool = Pool::new(RenderEngine::Pdfium);
     for key in 0..200 {
         let target = pool.target(key, &bytes, false, Budget::Screen);
         for page in (key % 16) * 8..(key % 16) * 8 + 8 {
@@ -456,10 +607,9 @@ fn first(target: Target<u32>) -> Req<u32> {
 /// A whole page is as high as its request's size makes it, whatever PDFium
 /// says of the page: sheaf's own reading sizes it, and the engine is asked
 /// for pixels alone. A page's tile has its pixels already.
-#[test]
-fn a_whole_page_is_sized_by_its_request() {
+fn a_whole_page_is_sized_by_its_request(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let drawn = |size, job| {
         let target = pool.target(0, &bytes, true, Budget::Screen);
         let req = Req {
@@ -496,10 +646,9 @@ fn a_whole_page_is_sized_by_its_request() {
 
 /// A render whose receiver is dropped while the worker is busy never
 /// opens its engine.
-#[test]
-fn a_dropped_receiver_skips_its_render() {
+fn a_dropped_receiver_skips_its_render(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let gate = Arc::new(Gate::default());
     let held = Target {
         engine: 0,
@@ -522,10 +671,9 @@ fn a_dropped_receiver_skips_its_render() {
 /// queued while the worker is busy, as two documents showing one file
 /// would ask, render once, and each is answered with the image; one drawn
 /// otherwise, and one in another format, render on their own.
-#[test]
-fn renders_asked_for_together_render_once_for_each() {
+fn renders_asked_for_together_render_once_for_each(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let gate = Arc::new(Gate::default());
     let held = Target {
         engine: 0,
@@ -565,10 +713,9 @@ fn renders_asked_for_together_render_once_for_each() {
 /// An opener that panics, as one over a malformed file might, fails its
 /// own requests with why, a render and an open alike, and isn't
 /// tried again; the worker goes on serving every other engine.
-#[test]
-fn a_panic_fails_only_its_own_requests() {
+fn a_panic_fails_only_its_own_requests(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     let panics = Target {
         engine: 0,
         open: Opener::overlay(
@@ -592,10 +739,9 @@ fn a_panic_fails_only_its_own_requests() {
 
 /// An engine whose source is gone closes at the worker's next turn, and
 /// lets go of its bytes.
-#[test]
-fn an_engine_whose_source_is_gone_closes() {
+fn an_engine_whose_source_is_gone_closes(engine: RenderEngine) {
     let bytes = pdf(1);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     pool.group(0, &bytes);
     pool.group(1, &pdf(1));
     assert_eq!(pool.open(), [0, 1].into());
@@ -609,9 +755,8 @@ fn an_engine_whose_source_is_gone_closes() {
 /// asked for again, by a render or to open, it fails as it did, a wrong
 /// password still told as one, and isn't opened. Once its source is gone
 /// it's forgotten, and its key opens anew.
-#[test]
-fn an_engine_that_fails_to_open_is_tried_once() {
-    let pool = Pool::new();
+fn an_engine_that_fails_to_open_is_tried_once(engine: RenderEngine) {
+    let pool = Pool::new(engine);
     let junk: Arc<[u8]> = Arc::from(&b"%PDF-1.7 and nothing more"[..]);
     let render = |key, bytes: &Arc<[u8]>| {
         let target = pool.target(key, bytes, true, Budget::Screen);
@@ -645,9 +790,8 @@ fn an_engine_that_fails_to_open_is_tried_once() {
 /// there instead, the fallback run once; a failure that isn't a refusal (a
 /// password) tells nothing and falls back to nothing, and a render without
 /// one fails. A fallback that panics fails its own render alone.
-#[test]
-fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback() {
-    let pool = Pool::new();
+fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback(engine: RenderEngine) {
+    let pool = Pool::new(engine);
     let junk: Arc<[u8]> = Arc::from(&b"%PDF-1.7 and nothing more"[..]);
     let told = Arc::new(AtomicUsize::new(0));
     let target = |key, bytes: &Arc<[u8]>| {
@@ -712,11 +856,10 @@ fn a_refused_engine_tells_its_opener_and_renders_from_the_fallback() {
 /// A base engine, pinned, grows with every page it loads until the
 /// screen's engines weigh more than the cap: then it closes, and opens
 /// again at the next request.
-#[test]
-fn a_base_engine_is_reopened_past_its_bound() {
+fn a_base_engine_is_reopened_past_its_bound(engine: RenderEngine) {
     let bound = (SCREEN_BYTES - OPEN_BYTES) / PAGE_BYTES + 1;
     let bytes = pdf(bound + 4);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     pool.pool.pin(pool.pool.owner(), vec![0]);
     let load = |page: usize| {
         let target = pool.target(0, &bytes, true, Budget::Screen);
@@ -739,13 +882,12 @@ fn a_base_engine_is_reopened_past_its_bound() {
 /// engine of the screen's open beside it, and past that closes and opens
 /// again at the next request, as the screen's own does. It never closes
 /// the screen's engine to make room.
-#[test]
-fn a_background_base_engine_grows_into_what_the_screen_leaves() {
+fn a_background_base_engine_grows_into_what_the_screen_leaves(engine: RenderEngine) {
     let screen = OPEN_BYTES + PAGE_BYTES;
     let bound = (SCREEN_BYTES - screen - OPEN_BYTES) / PAGE_BYTES + 1;
     assert!(OPEN_BYTES + bound * PAGE_BYTES > 2 * BACKGROUND_BYTES);
     let bytes = pdf(bound + 4);
-    let pool = Pool::new();
+    let pool = Pool::new(engine);
     pool.group(9, &bytes);
     let load = |page: usize| {
         let target = pool.target(0, &bytes, true, Budget::Background);
@@ -768,17 +910,29 @@ fn a_background_base_engine_grows_into_what_the_screen_leaves() {
 /// table and a stream, cut into segments anywhere, open with their
 /// password through the pool and draw as the whole file does; without
 /// it, they ask for it.
-#[test]
-fn two_segments_open_encrypted_bases() {
+fn two_segments_open_encrypted_bases(engine: RenderEngine) {
     let plain = form();
-    let pool = EnginePool::new().unwrap();
+    let pool = EnginePool::new(engine).unwrap();
     let mut key = 0;
     for (name, state) in rc4_aes_128_and_aes_256(&plain) {
         for bytes in encrypted(&plain, &state, |_| {}) {
-            let whole = PdfiumEngine::open_bytes(bytes.clone().into(), Some(USER)).unwrap();
-            let want = whole
-                .render_page(PageIndex(0), 300, PixelFormat::Rgba)
-                .unwrap();
+            let want = match engine {
+                RenderEngine::Pdfium => {
+                    let whole = PdfiumEngine::open_bytes(bytes.clone().into(), Some(USER)).unwrap();
+                    whole
+                        .render_page(PageIndex(0), 300, PixelFormat::Rgba)
+                        .unwrap()
+                }
+                RenderEngine::Rust => {
+                    let whole = vec![bytes.clone().into()];
+                    let whole = EngineDoc::open_segments(engine, whole, Some(USER)).unwrap();
+                    let page = Job::Page {
+                        width: 300,
+                        rotation: Rotation::R0,
+                    };
+                    (whole.draw(PageIndex(0), LETTER, page, PixelFormat::Rgba, Draw::ALL)).unwrap()
+                }
+            };
             let n = bytes.len();
             let cuts = [
                 vec![1],
@@ -811,7 +965,11 @@ fn two_segments_open_encrypted_bases() {
                 assert_eq!(differing(&got, &want), 0, "{name} cut at {cut:?}");
             }
             let segments: Vec<Arc<[u8]>> = vec![bytes[..n / 2].into(), bytes[n / 2..].into()];
-            let err = PdfiumEngine::open_segments(segments, None).err().unwrap();
+            let err = match engine {
+                RenderEngine::Pdfium => PdfiumEngine::open_segments(segments, None).err(),
+                RenderEngine::Rust => EngineDoc::open_segments(engine, segments, None).err(),
+            };
+            let err = err.unwrap();
             assert!(is_locked(&err), "{name}: {err:#}");
         }
     }
@@ -830,9 +988,8 @@ fn cpu(task: u32) -> u64 {
 /// is asked of it: a tick at most, of its way back to its channel after
 /// answering where it is (a busy or polling worker takes about 30).
 #[cfg(target_os = "linux")]
-#[test]
-fn the_worker_idles_when_nothing_is_asked() {
-    let pool = Pool::new();
+fn the_worker_idles_when_nothing_is_asked(engine: RenderEngine) {
+    let pool = Pool::new(engine);
     pool.group(0, &pdf(1));
     let task = pool.pool.worker_task().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -915,9 +1072,8 @@ fn differing(a: &Raster, b: &Raster) -> usize {
 /// forms off, as the page without its widget: a whole page and a tile,
 /// turned each way, of a Letter page and an A4 one, whose size isn't whole
 /// points.
-#[test]
-fn annotation_flags_draw_widgets_alone() {
-    let pool = Pool::new();
+fn annotation_flags_draw_widgets_alone(engine: RenderEngine) {
+    let pool = Pool::new(engine);
     let kinds = [Annots::All, Annots::Widget, Annots::Theirs, Annots::None];
     for (size, (width, height)) in [(612.0, 792.0), (595.3, 841.9)].into_iter().enumerate() {
         let files = kinds.map(|annots| annotated(annots, width, height));
