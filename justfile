@@ -738,7 +738,10 @@ quiet:
 # The 7k gates (crates/sheaf-ops/tests/gate_7k.rs), in release, one at a
 # time on a quiet machine; names narrow them (`just gates
 # gates_on_the_heavy_7k`), each after its own quiet check. Fixtures are made
-# in $SHEAF_GATE_DIR, else target/gate-7k/, when missing.
+# in $SHEAF_GATE_DIR, else target/gate-7k/, when missing. The rows under the
+# pure-Rust engine (`just gates drawing_rows_under_the_rust_engine`) are a
+# record and no gate, about half an hour of one: they run only when named,
+# and a run of every gate leaves them out.
 [doc("The 7k gates in release on a quiet machine; names narrow them")]
 [group('gates')]
 gates *names:
@@ -747,7 +750,7 @@ gates *names:
     cargo test -p sheaf-ops --release --test gate_7k --no-run
     if [ -z "{{names}}" ]; then
       just quiet
-      exec scripts/test-capped.sh cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1
+      exec scripts/test-capped.sh cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1 --skip drawing_rows_under_the_rust_engine
     fi
     fail=0
     for name in {{names}}; do

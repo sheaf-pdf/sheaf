@@ -13,8 +13,16 @@
 //! # What's drawn
 //!
 //! Each page [`WIDTH`] pixels wide, with its annotations and widgets
-//! ([`Draw::ALL`]), RGBA, through [`Pictures`]: an export's path, so a page
-//! is the size sheaf reads of it under both engines. And of each file's
+//! ([`Draw::ALL`]), RGBA, through [`Pictures`] over the file's own bytes, so
+//! a page is the size sheaf reads of it under both engines. That is each
+//! file as it's opened, which is what the page view's first engine draws.
+//! It isn't what an export draws, though an export draws through
+//! [`Pictures`] too: an export's engine opens the print file sheaf writes of
+//! the pages, and can draw a page whose own file an engine refuses (the
+//! `rust:locked` pages here are of files the pure-Rust engine doesn't open
+//! as they are, and exports in it all the same). So no file sheaf wrote is
+//! scored here: not a print file, a page's group, a mark of sheaf's nor a
+//! field's appearance it made. And of each file's
 //! first page, a tile too, as the page view asks for one: a part of the page
 //! [`TILE_PAGE`] pixels wide, turned as the file's path says ([`tile`],
 //! [`turn`]: render_dump.rs's `tl=`). Tiles are counted apart, each count

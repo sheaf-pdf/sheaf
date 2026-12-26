@@ -2986,8 +2986,13 @@ fn blank_rows(doc: &Document, engine: RenderEngine) -> Vec<Row> {
 /// PDFium, where it's held to anything, and none is held to it: the
 /// pool weighs an engine by what a PDFium one was measured at, and these
 /// rows say what the pure-Rust one takes.
+///
+/// A record, not a gate, and longer than the gates that draw put together,
+/// so it runs when it's named and a run of every gate leaves it out (`just
+/// gates` skips it by name). It still fails where the pure-Rust engine
+/// doesn't open or draw a fixture: there'd be no row to print.
 #[test]
-#[ignore = "gate: cargo test -p sheaf-ops --release --test gate_7k -- --ignored --nocapture --test-threads=1"]
+#[ignore = "a record, not a gate: just gates drawing_rows_under_the_rust_engine"]
 fn drawing_rows_under_the_rust_engine() {
     for kind in [Kind::Synthetic, Kind::Heavy, Kind::Scanned] {
         run_parts(

@@ -61,7 +61,9 @@ lists them):
 - `just gates` runs the 7k gates, waiting for a quiet machine first.
   They're held under PDFium. `just gates drawing_rows_under_the_rust_engine`
   takes the rows that draw a page with the pure-Rust engine instead, on the
-  same three files, and prints each beside PDFium's limit, held to none.
+  same three files, and prints each beside PDFium's limit, held to none. It
+  is no gate and takes about half an hour, so `just gates` with no name
+  leaves it out: it runs only when it's named.
 - `just glyph-dump <file>` writes what every corpus page shows (its
   glyphs and its text, a line a page): run before and after a change to
   what reads fonts or interprets a page, and `diff` the two files.
@@ -127,7 +129,9 @@ lists them):
 - `just tier-shadow` draws every page of the same files with the pure-Rust
   engine and with PDFium, 612 pixels wide with annotations and widgets, and
   a turned tile of each file's first page, and scores each pair of
-  pictures with the PDF family's rubric. How many come to each grade, how
+  pictures with the PDF family's rubric. Each file is drawn as it's opened,
+  from its own bytes; a file sheaf wrote (what an export or a print draws)
+  isn't among them. How many come to each grade, how
   many are blank under both, how many the pure-Rust engine draws
   approximately and how many an engine refuses, by why, is held exactly,
   by set, in `crates/sheaf-ops/tests/shadow_corpus_held.tsv`

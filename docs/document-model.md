@@ -5049,12 +5049,13 @@ selection and plugin text read its pages as any other's.
 
 The print file (`save::print_pdf`; from slice 19 the Print preset,
 `export::printed`) is made in memory and handed to the spooler from
-there (`sheaf_print::submit(job, Arc<[u8]>)`): CUPS runs `lp <options>
--`, reading the job on its stdin from a thread of its own while `lp`'s
-output is read (a failed `lp` says why first; a write that fails after
-`lp` succeeded fails the job), and GDI opens the bytes with
-`Pictures::of`, each page placed by the size sheaf reads of
-it (`export::read_printed`, M18 slice 27). That was
+there (`sheaf_print::submit(job, Arc<[u8]>, engine)`): CUPS runs `lp
+<options> -`, reading the job on its stdin from a thread of its own while
+`lp`'s output is read (a failed `lp` says why first; a write that fails
+after `lp` succeeded fails the job), and draws the pages itself, so the
+engine isn't asked; GDI opens the bytes with `Pictures::of` in `engine`,
+the one the app draws in (M18 slice 28), each page placed by the size sheaf
+reads of it (`export::read_printed`, M18 slice 27). That was
 `PdfiumEngine::open(path)`'s last use, and it's gone: PDFium opens only bytes. Print preview draws through
 the views (slice 13), and image export (PNG, TIFF) renders the print
 file's bytes on an engine of its own, already in memory before this
